@@ -84,10 +84,14 @@ export function startCheckinNotifier(copy: CheckinNoticeCopy): () => void {
       const announced = readAnnounced()
       const pending = pendingCheckinNotices(document.regions ?? [], announced)
       if (pending.length === 0) return
-      if (notifications.permission !== 'granted') {
-        // Permission is the user's call; the failure stays on the card either way.
-        return
-      }
+      // `default` means nobody was ever asked: DSH Desktop answers the prompt
+      // itself, and a browser tab that refuses simply leaves the failure on the
+      // card. Asking here — not at boot — keeps the prompt tied to a real event.
+      if (notifications.permission === 'denied') return
+      const permission = notifications.permission === 'granted'
+        ? 'granted'
+        : await notifications.requestPermission()
+      if (stopped || permission !== 'granted') return
       for (const notice of pending) {
         const body = copy.failed.replace('{message}', notice.message)
         new notifications(copy.title, {
