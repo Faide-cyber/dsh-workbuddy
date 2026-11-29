@@ -2,6 +2,22 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.26] - 2026-11-29
+
+### Fixed
+
+- A revoked session now reads as a revoked session instead of the gateway's 401 HTML page. The check is `invalid_token` in `www-authenticate`, else `Session has been revoked` in the body, applied in `readEnvelope` before JSON parsing and in the chat stream failure branch (`session_dead`). An expired token stays a refresh case.
+- A revoked account no longer sends check-in or credit requests from the background. `invalid_grant` cannot heal a revoked session, so the previous build repeated the same 401 on every tick. `sessionDead` marks the account; the auto check-in, the check-in state poll and the credit snapshots skip it. Cleared by the card's refresh, its check-in button, a new sign-in, or a successful token rotation.
+- Credit rows drop packs with no credit left and packs past `expiresAt` (derived from upstream's `CycleEndTime`).
+- Credit read failures show `error.message` rather than `String(error)`, so the row no longer starts with `Error: `.
+- Tests: 21 files / 189 green, `tsc` on both projects and `tsdown` clean.
+
+### Changed
+
+- Credit rows sort by remaining credit descending, then sooner expiry, then no expiry.
+- New `src/client/checkin-notice.ts`: the browser half polls `/status` every five minutes and raises one notification per new check-in failure, deduplicated by timestamp in `localStorage`, permission requested only when a notice is about to fire. `/status` gained `checkinError: { message, at }` per account. A denied permission or a host without a channel falls back to the card.
+- Known limits unchanged: the notice reports an existing outcome and changes no check-in or claim behaviour; a revoked session can only be recovered by signing in again.
+
 ## [1.0.25] - 2026-11-17
 
 ### Changed

@@ -2,6 +2,22 @@
 
 本项目遵循 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 与 [语义化版本](https://semver.org/lang/zh-CN/)。
 
+## [1.0.26] - 2026-11-29
+
+### 修复
+
+- 会话被上游吊销时显示吊销本身，不再转发网关的 401 HTML 页面。判据是 `www-authenticate` 里的 `invalid_token`，其次是响应体里的 `Session has been revoked`；拦截点在 `readEnvelope`（JSON 解析之前，所有读取路径共用）与 chat 流的失败分支（归类为 `session_dead`）。普通 token 过期仍由插件自行刷新。
+- 被吊销的账号不再从后台发送签到与积分请求。`invalid_grant` 无法续上已吊销的会话，旧版本因此每个 tick 重复同一条 401。`sessionDead` 标记该账号，自动签到、签到状态轮询、积分快照三处跳过；卡片刷新、签到按钮、重新登录、以及 token 成功轮换都会清除标记。
+- 积分行去掉已用完的包与已过 `expiresAt` 的包（到期时间由上游 `CycleEndTime` 换算）。
+- 积分读取失败显示 `error.message` 而非 `String(error)`，错误行不再带 `Error: ` 前缀。
+- 测试：21 文件 / 189 用例全绿；`tsc` 两个工程与 `tsdown` 构建干净。
+
+### 变更
+
+- 积分行按剩余额度降序，余额相同则快到期的在前，无到期时间的最后。
+- 新增 `src/client/checkin-notice.ts`：浏览器半身每 5 分钟轮询 `/status`，对每条新的签到失败弹一条通知，按时间戳在 `localStorage` 去重，仅在真要弹出时申请权限。`/status` 每账号新增 `checkinError: { message, at }`。权限被拒或宿主无通知通道时回退为卡片显示。
+- 已知上限不变：通知只是对既有结果的提醒，不改变签到与领取行为；被吊销的会话只能通过重新登录恢复。
+
 ## [1.0.25] - 2026-11-17
 
 ### 变更
