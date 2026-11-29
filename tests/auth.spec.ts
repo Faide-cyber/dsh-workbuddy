@@ -161,6 +161,41 @@ describe('WorkBuddyAccountStore', () => {
     expect([...forced.values()][0]?.credits?.total).toBe(3)
   })
 
+  it('stops asking the upstream once the session is revoked, until a manual retry', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-ai-auth-'))
+    cleanup.push(dir)
+    const store = new WorkBuddyAccountStore({
+      region: 'cn',
+      ownPath: join(dir, 'cn-auth.json'),
+      refresh: async credential => ({ accessToken: credential.accessToken, expiresInSec: 3600 }),
+    })
+    const credential = await store.importCredential({ accessToken: 'token', refreshToken: '', expiresAtMs: Date.now() + 3_600_000, domain: '', uid: 'u', source: 'dsh' })
+    const [account] = await store.accounts()
+    store.markSessionDead(account!.id, '会话已失效')
+
+    let reads = 0
+    const fetchCredits = async (): Promise<WorkBuddyCredits> => {
+      reads += 1
+      return { total: 1, accounts: [] }
+    }
+    const ttl = 15 * 60_000
+    const paused = await store.refreshCreditSnapshots(fetchCredits, ttl, ttl)
+    // Nothing on the wire, and the card still gets the reason to render.
+    expect(reads).toBe(0)
+    expect(paused.get(account!.id)?.error).toBe('会话已失效')
+
+    // 刷新 clears the marker and actually asks again.
+    await store.refreshCreditSnapshots(fetchCredits, ttl, ttl, { force: true })
+    expect(reads).toBe(1)
+    expect(store.sessionDeadReason(account!.id)).toBeUndefined()
+    expect(credential.uid).toBe('u')
+
+    // Signing the account in again is the other way out.
+    store.markSessionDead(account!.id, '会话已失效')
+    await store.importCredential({ ...credential, accessToken: 'fresh' }, account!.id)
+    expect(store.sessionDeadReason(account!.id)).toBeUndefined()
+  })
+
   it('merges the official desktop edition into an existing sidecar account', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-ai-auth-'))
     cleanup.push(dir)
