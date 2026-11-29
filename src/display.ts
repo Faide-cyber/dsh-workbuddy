@@ -70,11 +70,67 @@ export function isSessionRevoked(
 }
 
 /**
- * Packages worth rendering. A spent pack (`remain <= 0`) only repeats
- * "已使用 100 / 100" dozens of times and pushes the usable ones off screen.
+ * Packages worth rendering, biggest first. A spent pack (`remain <= 0`) only
+ * repeats "已使用 100 / 100" dozens of times and pushes the usable ones off
+ * screen; an expired pack has credit on paper and none in practice, so it goes
+ * with them. Ties break by the sooner expiry, which is the one worth spending
+ * first.
  */
-export function spendableCreditPackages<T extends { remain: number }>(accounts: readonly T[]): T[] {
-  return accounts.filter(account => account.remain > 0)
+export function spendableCreditPackages<T extends { remain: number; expiresAt?: number }>(
+  accounts: readonly T[],
+  now: number = Date.now(),
+): T[] {
+  return accounts
+    .filter(account => account.remain > 0 && (account.expiresAt === undefined || account.expiresAt > now))
+    .sort((left, right) => right.remain - left.remain
+      || (left.expiresAt ?? Number.POSITIVE_INFINITY) - (right.expiresAt ?? Number.POSITIVE_INFINITY))
+}
+
+/** One check-in failure the card last saw, keyed by account. */
+export interface CheckinFailure {
+  message: string
+  /** Epoch ms of the failure; it is also the dedupe key for the notification. */
+  at: number
+}
+
+/** A failure that has not been announced yet. */
+export interface PendingCheckinNotice extends CheckinFailure {
+  accountId: string
+  region: 'cn' | 'global'
+  nickname?: string
+}
+
+/**
+ * Failures worth raising outside the card.
+ *
+ * The card only exists while Settings is open, so an automated check-in that
+ * fails overnight is invisible until the user goes looking. Everything read
+ * here is token-free status data plus the caller's record of what was already
+ * announced, which keeps the decision testable without a browser.
+ */
+export function pendingCheckinNotices(
+  regions: readonly {
+    region: 'cn' | 'global'
+    accounts: readonly { id: string; nickname?: string; checkinError?: CheckinFailure }[]
+  }[],
+  announced: Readonly<Record<string, number>>,
+): PendingCheckinNotice[] {
+  const pending: PendingCheckinNotice[] = []
+  for (const region of regions) {
+    for (const account of region.accounts) {
+      const failure = account.checkinError
+      if (failure === undefined) continue
+      if ((announced[account.id] ?? 0) >= failure.at) continue
+      pending.push({
+        accountId: account.id,
+        region: region.region,
+        ...account.nickname === undefined ? {} : { nickname: account.nickname },
+        message: failure.message,
+        at: failure.at,
+      })
+    }
+  }
+  return pending
 }
 
 /**

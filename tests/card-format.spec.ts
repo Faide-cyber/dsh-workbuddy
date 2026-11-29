@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { EXPIRY_SOON_DAYS, SESSION_EXPIRED_MESSAGE, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry, isSessionRevoked, spendableCreditPackages } from '../src/display.ts'
+import { EXPIRY_SOON_DAYS, SESSION_EXPIRED_MESSAGE, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry, isSessionRevoked, pendingCheckinNotices, spendableCreditPackages } from '../src/display.ts'
 
 describe('isSessionRevoked', () => {
   const revokedHeader = 'Bearer realm="copilot", error="invalid_token", error_description="Session has been revoked, please login again"'
@@ -34,6 +34,51 @@ describe('spendableCreditPackages', () => {
 
   it('leaves nothing behind when every pack is spent', () => {
     expect(spendableCreditPackages([{ remain: 0 }, { remain: 0 }])).toEqual([])
+  })
+
+  it('drops packs whose expiry has already passed', () => {
+    const now = 1_800_000_000_000
+    const packs = [
+      { packageName: 'expired', remain: 118, size: 118, expiresAt: now - 1 },
+      { packageName: 'live', remain: 6, size: 6, expiresAt: now + 1 },
+      { packageName: 'no-expiry', remain: 5, size: 5 },
+    ]
+    expect(spendableCreditPackages(packs, now).map(pack => pack.packageName)).toEqual(['live', 'no-expiry'])
+  })
+
+  it('puts the biggest balance first and breaks ties by the sooner expiry', () => {
+    const now = 1_000
+    const packs = [
+      { packageName: 'small', remain: 6, expiresAt: now + 9_000 },
+      { packageName: 'big-later', remain: 118, expiresAt: now + 9_000 },
+      { packageName: 'big-sooner', remain: 118, expiresAt: now + 2_000 },
+      { packageName: 'no-expiry', remain: 5 },
+    ]
+    expect(spendableCreditPackages(packs, now).map(pack => pack.packageName))
+      .toEqual(['big-sooner', 'big-later', 'small', 'no-expiry'])
+  })
+})
+
+describe('pendingCheckinNotices', () => {
+  const regions = [
+    {
+      region: 'cn' as const,
+      accounts: [
+        { id: 'cn-a', nickname: '冷咖啡', checkinError: { message: '会话已失效', at: 200 } },
+        { id: 'cn-b', checkinError: { message: 'boom', at: 100 } },
+        { id: 'cn-c' },
+      ],
+    },
+  ]
+
+  it('reports every failure that was never announced', () => {
+    expect(pendingCheckinNotices(regions, {}).map(notice => notice.accountId)).toEqual(['cn-a', 'cn-b'])
+  })
+
+  it('stays quiet about the failure it already announced', () => {
+    // Same stamp = already told; a newer stamp is a new failure worth telling.
+    expect(pendingCheckinNotices(regions, { 'cn-a': 200 }).map(notice => notice.accountId)).toEqual(['cn-b'])
+    expect(pendingCheckinNotices(regions, { 'cn-a': 199, 'cn-b': 100 }).map(notice => notice.accountId)).toEqual(['cn-a'])
   })
 })
 

@@ -7,6 +7,7 @@
 
 import { WorkBuddyPluginCard } from './WorkBuddyPluginCard.tsx'
 import type { WorkBuddyPluginCardInjected } from './WorkBuddyPluginCard.tsx'
+import { startCheckinNotifier } from './checkin-notice.ts'
 import { en, zh } from './locales.ts'
 
 /** Minimal public shape; the client services are injected by DSH at runtime. */
@@ -65,6 +66,14 @@ export function apply(ctx: ClientContext): void {
       locale: namespace,
       inject: (): WorkBuddyPluginCardInjected => ({ t }),
     }, WorkBuddyPluginCard))
+    // Outside Settings too: an automated check-in can fail while no card is
+    // mounted, and the point of the notice is to reach the user anyway. It is
+    // its own effect so a broken watcher cannot take the card down with it.
+    ctx.effect(() => startCheckinNotifier({
+      title: t('checkinFailedNotice'),
+      failed: t('checkinFailed'),
+      unsupported: t('notificationUnsupported'),
+    }), 'dsh-workbuddy: check-in notice')
   } catch (error: unknown) {
     // Degrade silently on the page: the host provider still serves models.
     // Developers see the full cause in the browser console; users see no banner.

@@ -41,6 +41,7 @@ import type { WorkBuddyWebProbeSection } from './status-paths.ts'
 import { clearHostHeartbeat, writeHostHeartbeat } from './host-heartbeat.ts'
 import { readWorkBuddySettings, sanitizeSavedConfig, writeWorkBuddySettings } from './settings-file.ts'
 import { WORKBUDDY_VERSION } from './version.ts'
+import { SESSION_EXPIRED_MESSAGE, type CheckinFailure } from './display.ts'
 
 export {
   WORKBUDDY_PROVIDER,
@@ -399,6 +400,8 @@ export function apply(ctx: Context, config: Config): void {
   const taskStates = new Map<string, { outstanding: number }>()
   /** Accounts whose whole day is finished, keyed by account id -> date. */
   const autoCheckinDone = new Map<string, string>()
+  /** Last check-in failure per account, surfaced on the card and announced once. */
+  const checkinErrors = new Map<string, CheckinFailure>()
   const today = (): string => new Date().toLocaleDateString('en-CA')
 
   const delay = async (ms: number): Promise<void> => {
@@ -431,7 +434,11 @@ export function apply(ctx: Context, config: Config): void {
       const credential = await cnStore.resolveFor(accountId)
       const status = await client.fetchCheckinStatus(credential)
       checkinStates.set(accountId, status)
-      if (status.todayCheckedIn) return { state: 'already-checked-in' }
+      if (status.todayCheckedIn) {
+        // A successful read is proof the session works, so a stale failure goes.
+        checkinErrors.delete(accountId)
+        return { state: 'already-checked-in' }
+      }
       await client.claimDailyCheckin(credential)
       // Re-read rather than assume the amount: a streak day pays a bonus and
       // the card shows what actually landed.
@@ -440,9 +447,19 @@ export function apply(ctx: Context, config: Config): void {
       } catch {
         // The reward is claimed either way; a failed re-read only costs precision.
       }
+      checkinErrors.delete(accountId)
+      cnStore.clearSessionDead(accountId)
       return { state: 'checked-in' }
     } catch (error: unknown) {
-      return { state: 'error', reason: safeReason(error) }
+      const reason = safeReason(error)
+      // Recorded once per failure, stamped so the card can tell a new failure
+      // from the one the notification already announced.
+      checkinErrors.set(accountId, { message: reason, at: Date.now() })
+      // A revoked session is not retryable: every further call answers 401 and
+      // the refresh token rides the same dead session. Park the account until
+      // the user signs in again or presses 刷新/签到.
+      if (reason === SESSION_EXPIRED_MESSAGE) cnStore.markSessionDead(accountId, reason)
+      return { state: 'error', reason }
     }
   }
 
@@ -650,17 +667,29 @@ export function apply(ctx: Context, config: Config): void {
   const refreshCheckinStates = async (): Promise<void> => {
     for (const account of await cnStore.accounts()) {
       if (account.edition === 'education') continue
+      // A revoked session answers 401 to every read; the state it would produce
+      // is already on the card, so the poll waits for a re-login instead.
+      if (cnStore.sessionDeadReason(account.id) !== undefined) continue
       try {
         const credential = await cnStore.resolveFor(account.id)
         checkinStates.set(account.id, await client.fetchCheckinStatus(credential))
-      } catch {
-        // An unreachable account simply keeps its last known state on the card.
+      } catch (error: unknown) {
+        // An unreachable account simply keeps its last known state on the card —
+        // unless it was revoked, which is worth naming and worth announcing.
+        const reason = safeReason(error)
+        if (reason === SESSION_EXPIRED_MESSAGE) {
+          cnStore.markSessionDead(account.id, reason)
+          if (checkinErrors.get(account.id)?.message !== reason) {
+            checkinErrors.set(account.id, { message: reason, at: Date.now() })
+          }
+        }
       }
       try {
         const credential = await cnStore.resolveFor(account.id)
         growthStates.set(account.id, await readGrowth(credential))
-      } catch {
+      } catch (error: unknown) {
         // The growth plan is optional; a failure must not blank the check-in state.
+        if (safeReason(error) === SESSION_EXPIRED_MESSAGE) cnStore.markSessionDead(account.id, SESSION_EXPIRED_MESSAGE)
       }
     }
   }
@@ -686,6 +715,9 @@ export function apply(ctx: Context, config: Config): void {
     for (const account of await cnStore.accounts()) {
       if (account.edition === 'education' || !account.checkinEnabled) continue
       if (autoCheckinDone.get(account.id) === day) continue
+      // Retrying a revoked session on every tick is what turns one 401 into a
+      // standing stream of them; the account waits for a re-login instead.
+      if (cnStore.sessionDeadReason(account.id) !== undefined) continue
       await doCheckin(account.id)
       await runGrowth(account.id)
       const swept = await sweepGrowthTasks(account.id)
@@ -718,6 +750,7 @@ export function apply(ctx: Context, config: Config): void {
       checkinStates,
       growthStates,
       taskStates,
+      checkinErrors,
     })
     // One write for a whole selection: select-all must not rewrite the settings
     // file once per row.
@@ -825,7 +858,12 @@ export function apply(ctx: Context, config: Config): void {
           await runAutoCheckin()
         }
       },
-      checkin: checkinAndGrow,
+      checkin: async accountId => {
+        // The button is the user saying "try this account now", so the revoked
+        // marker must not silently swallow the attempt.
+        cnStore.clearSessionDead(accountId)
+        return await checkinAndGrow(accountId)
+      },
       setRefreshPolicy: async (activeMinutes, inactiveMinutes) => {
         await persistConfigPatch({ refreshActiveMinutes: activeMinutes, refreshInactiveMinutes: inactiveMinutes })
       },

@@ -128,6 +128,14 @@ interface WorkBuddyWebAccount {
   tasks?: {
     outstanding: number;
   };
+  /**
+   * The last check-in failure for this account, stamped. The card shows it in
+   * place, and the browser half announces it once outside Settings.
+   */
+  checkinError?: {
+    message: string;
+    at: number;
+  };
   credits?: WorkBuddyWebCredits;
   creditsError?: string;
   connectivity?: {
@@ -456,6 +464,16 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private inflight;
   private creditSnapshots;
   private creditInflight;
+  /**
+   * Accounts whose Keycloak session the upstream revoked.
+   *
+   * A revoked session answers 401 to every call and cannot be refreshed (the
+   * refresh token rides the same dead session), so retrying it on each tick is
+   * pure noise: it re-renders the same error on the card and sends requests
+   * against an account the upstream already flagged. The entry is dropped on a
+   * re-login or when the user asks for a manual refresh.
+   */
+  private sessionDead;
   constructor(options: WorkBuddyStoreOptions);
   accountRegion(): WorkBuddyRegion;
   private desktopBasename;
@@ -488,6 +506,12 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     force?: boolean;
   }): Promise<ReadonlyMap<string, WorkBuddyCreditSnapshot>>;
   creditSnapshot(accountId: string): WorkBuddyCreditSnapshot | undefined;
+  /** The reason this account's session was revoked, or undefined while it lives. */
+  sessionDeadReason(accountId: string): string | undefined;
+  /** Record a revoked session so background reads stop asking for it. */
+  markSessionDead(accountId: string, reason: string): void;
+  /** Forget the revoked marker: a re-login, a manual refresh, or a clean read. */
+  clearSessionDead(accountId?: string): void;
   select(accountId: string): Promise<void>;
   importCredential(credential: WorkBuddyCredential, accountId?: string): Promise<WorkBuddyCredential>;
   setCheckinEnabled(accountId: string, enabled: boolean): Promise<void>;

@@ -28,6 +28,7 @@ import { basename, dirname, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyCredits, WorkBuddyRefreshOutcome, WorkBuddyRegion } from './upstream.ts'
+import { SESSION_EXPIRED_MESSAGE } from './display.ts'
 import type { WorkBuddyAccountEdition } from './status-paths.ts'
 
 export type { WorkBuddyAccountEdition } from './status-paths.ts'
@@ -781,6 +782,16 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private inflight = new Map<string, Promise<WorkBuddyCredential>>()
   private creditSnapshots = new Map<string, WorkBuddyCreditSnapshot>()
   private creditInflight = new Map<string, Promise<void>>()
+  /**
+   * Accounts whose Keycloak session the upstream revoked.
+   *
+   * A revoked session answers 401 to every call and cannot be refreshed (the
+   * refresh token rides the same dead session), so retrying it on each tick is
+   * pure noise: it re-renders the same error on the card and sends requests
+   * against an account the upstream already flagged. The entry is dropped on a
+   * re-login or when the user asks for a manual refresh.
+   */
+  private sessionDead = new Map<string, string>()
 
   constructor(options: WorkBuddyStoreOptions) {
     this.accountRefresh = options.refresh
@@ -956,6 +967,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     const normalized = normalizeRegionCredential(this.region, next)
     record.credential = normalized
     await this.persist()
+    // A token that just rotated successfully is a session the upstream still
+    // honors, so a stale "revoked" marker must not keep every poll paused.
+    this.clearSessionDead(record.id)
     return normalized
   }
 
@@ -1055,6 +1069,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     const records = await this.readAccounts()
     const now = Date.now()
     const force = options?.force === true
+    if (force) this.clearSessionDead()
     for (const record of records) {
       const previous = this.creditSnapshots.get(record.id)
       const interval = record.id === this.selectedAccountId ? activeIntervalMs : inactiveIntervalMs
@@ -1062,6 +1077,13 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
       // rather than hand back the cached figure, which is what made that button
       // look like it did nothing. The interval still paces the background timer.
       if (!force && previous !== undefined && now - previous.checkedAt < interval) continue
+      const dead = this.sessionDead.get(record.id)
+      if (!force && dead !== undefined) {
+        // Nothing to gain by asking again: the answer is a 401 until the user
+        // signs this account in again. Keep the reason on the card, skip the wire.
+        if (previous?.error !== dead) this.creditSnapshots.set(record.id, { error: dead, checkedAt: previous?.checkedAt ?? now })
+        continue
+      }
       const running = this.creditInflight.get(record.id)
       if (running !== undefined) {
         await running
@@ -1072,11 +1094,13 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
           const credential = await this.resolveFor(record.id)
           const credits = await fetchCredits(credential)
           this.creditSnapshots.set(record.id, { credits, checkedAt: Date.now() })
+          this.clearSessionDead(record.id)
         } catch (error: unknown) {
           // `.message`, not `String(error)`: the card shows this text verbatim,
           // and an `Error: ` prefix in front of a sentence the user is meant to
           // read and act on is noise.
           const message = error instanceof Error ? error.message : String(error)
+          if (message === SESSION_EXPIRED_MESSAGE) this.markSessionDead(record.id, message)
           this.creditSnapshots.set(record.id, { error: message.slice(0, 300), checkedAt: Date.now() })
         }
       })()
@@ -1092,6 +1116,22 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
 
   creditSnapshot(accountId: string): WorkBuddyCreditSnapshot | undefined {
     return this.creditSnapshots.get(accountId)
+  }
+
+  /** The reason this account's session was revoked, or undefined while it lives. */
+  sessionDeadReason(accountId: string): string | undefined {
+    return this.sessionDead.get(accountId)
+  }
+
+  /** Record a revoked session so background reads stop asking for it. */
+  markSessionDead(accountId: string, reason: string): void {
+    this.sessionDead.set(accountId, reason)
+  }
+
+  /** Forget the revoked marker: a re-login, a manual refresh, or a clean read. */
+  clearSessionDead(accountId?: string): void {
+    if (accountId === undefined) this.sessionDead.clear()
+    else this.sessionDead.delete(accountId)
   }
 
   async select(accountId: string): Promise<void> {
@@ -1113,6 +1153,8 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     else existing.credential = mergeAccountEdition(existing.credential, next)
     this.selectedAccountId = id
     await this.persist()
+    // Signing in again is the fix for a revoked session, so the marker goes.
+    this.clearSessionDead(id)
     return next
   }
 

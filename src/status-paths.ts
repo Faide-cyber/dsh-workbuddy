@@ -122,6 +122,11 @@ export interface WorkBuddyWebAccount {
   growth?: { state: string; dailyLimitReached?: boolean; rewardCredit?: number; arriveAt?: number; locationName?: string; claimedToday?: number }
   /** Growth-center tasks still unclaimed today; absent when no sweep has run. */
   tasks?: { outstanding: number }
+  /**
+   * The last check-in failure for this account, stamped. The card shows it in
+   * place, and the browser half announces it once outside Settings.
+   */
+  checkinError?: { message: string; at: number }
   credits?: WorkBuddyWebCredits
   creditsError?: string
   connectivity?: { state: 'unknown' | 'checking' | 'ok' | 'error'; checkedAt?: number; message?: string }

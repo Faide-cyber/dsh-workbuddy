@@ -15,6 +15,7 @@ import type { WorkBuddyUpstreamClient, WorkBuddyRegion, WorkBuddyGrowthStatus } 
 import { normalizeCredits } from './upstream.ts'
 import type { WorkBuddyCatalog } from './catalog.ts'
 import { requestIsTrusted } from './loopback.ts'
+import type { CheckinFailure } from './display.ts'
 import { WORKBUDDY_STATUS_PATH } from './status-paths.ts'
 import type { WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebProbeSection, WorkBuddyWebRegion, WorkBuddyWebStatus } from './status-paths.ts'
 
@@ -67,6 +68,11 @@ export interface WorkBuddyStatusRouteOptions {
   growthStates?: ReadonlyMap<string, WorkBuddyGrowthStatus>
   /** Growth-center tasks still unclaimed per account, from the last sweep. */
   taskStates?: ReadonlyMap<string, { outstanding: number }>
+  /**
+   * Last check-in failure per account. Riding the status document is what lets
+   * the browser half announce it outside Settings, where the card is not open.
+   */
+  checkinErrors?: ReadonlyMap<string, CheckinFailure>
 }
 
 /** Redact token-like content before it crosses to the browser. */
@@ -130,11 +136,15 @@ async function buildRegionStatus(
   checkinStates?: ReadonlyMap<string, { todayCheckedIn?: boolean; todayCredit?: number; streakDays?: number }>,
   growthStates?: ReadonlyMap<string, WorkBuddyGrowthStatus>,
   taskStates?: ReadonlyMap<string, { outstanding: number }>,
+  checkinErrors?: ReadonlyMap<string, CheckinFailure>,
   forceCredits = false,
 ): Promise<WorkBuddyWebRegion> {
   if (options.client.fetchAccountEdition !== undefined) {
     await options.store.refreshAccountEditions(options.client.fetchAccountEdition.bind(options.client))
   }
+  // The 刷新 button is also the escape hatch from a revoked session: it means
+  // "ask the upstream again", so the pause it caused must not outlive the click.
+  if (forceCredits) options.store.clearSessionDead()
   const accountRows = await options.store.accounts()
   const snapshots = await options.store.refreshCreditSnapshots(
     credential => options.client.fetchCredits(credential),
@@ -147,6 +157,7 @@ async function buildRegionStatus(
     const checkin = checkinStates?.get(account.id)
     const growth = growthStates?.get(account.id)
     const tasks = taskStates?.get(account.id)
+    const checkinError = checkinErrors?.get(account.id)
     return {
       id: account.id,
       ...account.nickname === undefined ? {} : { nickname: account.nickname },
@@ -160,6 +171,7 @@ async function buildRegionStatus(
       ...checkin === undefined ? {} : { checkin },
       ...growth === undefined ? {} : { growth },
       ...tasks === undefined ? {} : { tasks },
+      ...checkinError === undefined ? {} : { checkinError },
       ...snapshot?.credits === undefined ? {} : { credits: snapshot.credits },
       ...snapshot?.error === undefined ? {} : { creditsError: safeMessage(snapshot.error) },
     }
@@ -206,7 +218,7 @@ export async function workBuddyAiWebStatus(
   for (const region of ['global', 'cn'] as const) {
     const regionOptions = deps.regions?.[region]
     if (regionOptions === undefined) continue
-    regionStatuses.push(await buildRegionStatus(regionOptions, policy.activeMinutes, policy.inactiveMinutes, deps.autoCheckin?.() ?? false, deps.checkinStates, deps.growthStates, deps.taskStates, forceCredits))
+    regionStatuses.push(await buildRegionStatus(regionOptions, policy.activeMinutes, policy.inactiveMinutes, deps.autoCheckin?.() ?? false, deps.checkinStates, deps.growthStates, deps.taskStates, deps.checkinErrors, forceCredits))
   }
   const authStatus = await deps.store.status()
   const hasRegionSignIn = regionStatuses.some(region => region.signedIn)
