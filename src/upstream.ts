@@ -29,6 +29,7 @@
 
 import { randomUUID } from 'node:crypto'
 import { normalizeAccountEdition, type WorkBuddyCredential } from './auth.ts'
+import { SESSION_EXPIRED_MESSAGE, isSessionRevoked } from './display.ts'
 import { rewriteFingerprintsInContent } from './fingerprints.ts'
 import type { WorkBuddyAccountEdition } from './status-paths.ts'
 import type { ProbeAttempt } from './probe.ts'
@@ -789,6 +790,11 @@ interface Envelope {
 
 async function readEnvelope(response: Response): Promise<Envelope> {
   const text = await response.text()
+  // A revoked session answers with an API-gateway HTML page; forwarding that
+  // blob to the card tells the user nothing. Say what to do instead.
+  if (isSessionRevoked(response.status, response.headers.get('www-authenticate'), text)) {
+    throw new Error(SESSION_EXPIRED_MESSAGE)
+  }
   let parsed: unknown
   try {
     parsed = JSON.parse(text)
@@ -836,11 +842,14 @@ export class WorkBuddyUpstreamClient {
     }
     if (response.ok) return { ok: true, response }
     const text = (await response.text()).slice(0, ERROR_BODY_LIMIT)
+    const kind = isSessionRevoked(response.status, response.headers.get('www-authenticate'), text)
+      ? 'session_dead' as const
+      : classifyUpstreamError(response.status, text)
     return {
       ok: false,
       status: response.status,
-      kind: classifyUpstreamError(response.status, text),
-      message: text,
+      kind,
+      message: kind === 'session_dead' ? SESSION_EXPIRED_MESSAGE : text,
     }
   }
 

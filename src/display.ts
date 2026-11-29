@@ -43,6 +43,41 @@ export function daysUntilExpiry(expiresAt: number, now: number = Date.now()): nu
 export const EXPIRY_SOON_DAYS = 7
 
 /**
+ * What a revoked upstream session says on the card.
+ *
+ * Verbatim wording from the user - do not rewrite it. The VPN note is the
+ * cause, not a generic warning: signing in through a proxy is what gets the
+ * Keycloak session flagged upstream.
+ */
+export const SESSION_EXPIRED_MESSAGE = '会话已失效，请重新登录（重新登录时不推荐开启VPN，以降低账号被封禁概率）'
+
+/**
+ * Whether a 401 means the upstream revoked the session.
+ *
+ * The 401 arrives from an API gateway as an HTML page, so the only machine
+ * readable fact is the `www-authenticate` header: `invalid_token` plus
+ * `Session has been revoked`. A plain `expired` token is *not* this - that one
+ * the plugin refreshes on its own.
+ */
+export function isSessionRevoked(
+  status: number,
+  authenticate: string | null | undefined,
+  body: string,
+): boolean {
+  if (status !== 401) return false
+  if (/invalid_token/iu.test(authenticate ?? '')) return true
+  return body.includes('Session has been revoked')
+}
+
+/**
+ * Packages worth rendering. A spent pack (`remain <= 0`) only repeats
+ * "已使用 100 / 100" dozens of times and pushes the usable ones off screen.
+ */
+export function spendableCreditPackages<T extends { remain: number }>(accounts: readonly T[]): T[] {
+  return accounts.filter(account => account.remain > 0)
+}
+
+/**
  * `HH:MM:SS` left on a trip, clamped at zero.
  *
  * `Math.floor`, not `ceil`: a countdown that reads `00:00:01` while the buddy is

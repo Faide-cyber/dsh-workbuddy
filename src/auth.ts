@@ -1073,7 +1073,11 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
           const credits = await fetchCredits(credential)
           this.creditSnapshots.set(record.id, { credits, checkedAt: Date.now() })
         } catch (error: unknown) {
-          this.creditSnapshots.set(record.id, { error: String(error).slice(0, 300), checkedAt: Date.now() })
+          // `.message`, not `String(error)`: the card shows this text verbatim,
+          // and an `Error: ` prefix in front of a sentence the user is meant to
+          // read and act on is noise.
+          const message = error instanceof Error ? error.message : String(error)
+          this.creditSnapshots.set(record.id, { error: message.slice(0, 300), checkedAt: Date.now() })
         }
       })()
       this.creditInflight.set(record.id, refresh)

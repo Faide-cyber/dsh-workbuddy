@@ -1,5 +1,41 @@
 import { describe, expect, it } from 'vitest'
-import { EXPIRY_SOON_DAYS, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry } from '../src/display.ts'
+import { EXPIRY_SOON_DAYS, SESSION_EXPIRED_MESSAGE, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry, isSessionRevoked, spendableCreditPackages } from '../src/display.ts'
+
+describe('isSessionRevoked', () => {
+  const revokedHeader = 'Bearer realm="copilot", error="invalid_token", error_description="Session has been revoked, please login again"'
+
+  it('recognizes the gateway 401 that means "sign in again"', () => {
+    expect(isSessionRevoked(401, revokedHeader, '<html>401 Authorization Required</html>')).toBe(true)
+    // Body-only variant, in case a proxy strips the header.
+    expect(isSessionRevoked(401, null, '{"msg":"Session has been revoked"}')).toBe(true)
+  })
+
+  it('does not swallow ordinary failures', () => {
+    expect(isSessionRevoked(401, 'Bearer realm="copilot", error="expired"', '{}')).toBe(false)
+    expect(isSessionRevoked(403, revokedHeader, '')).toBe(false)
+    expect(isSessionRevoked(200, null, '')).toBe(false)
+  })
+
+  it('states the cause and the fix, verbatim', () => {
+    expect(SESSION_EXPIRED_MESSAGE).toContain('会话已失效')
+    expect(SESSION_EXPIRED_MESSAGE).toContain('不推荐开启VPN')
+  })
+})
+
+describe('spendableCreditPackages', () => {
+  it('drops spent packs and keeps everything with credit left', () => {
+    const packs = [
+      { packageName: 'bonus', remain: 0, size: 100 },
+      { packageName: 'bonus', remain: 55, size: 100 },
+      { packageName: 'unknown', remain: 6, size: 0 },
+    ]
+    expect(spendableCreditPackages(packs).map(pack => pack.packageName)).toEqual(['bonus', 'unknown'])
+  })
+
+  it('leaves nothing behind when every pack is spent', () => {
+    expect(spendableCreditPackages([{ remain: 0 }, { remain: 0 }])).toEqual([])
+  })
+})
 
 describe('formatExpiry', () => {
   const Beijing = (y: number, mo: number, d: number, h: number, mi: number, s: number): number =>

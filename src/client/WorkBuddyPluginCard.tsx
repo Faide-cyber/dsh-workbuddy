@@ -17,7 +17,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties, ReactElement } from 'react'
 import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
-import { EXPIRY_SOON_DAYS, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry } from '../display.ts'
+import { EXPIRY_SOON_DAYS, SESSION_EXPIRED_MESSAGE, checkinExhausted, classifyCheckin, daysUntilExpiry, formatCountdown, formatExpiry, spendableCreditPackages } from '../display.ts'
 import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_STATUS_PATH } from '../status-paths.ts'
 import type { WorkBuddyModelScope, WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebRegion, WorkBuddyWebStatus } from '../status-paths.ts'
 import type { WorkBuddySettingsKey } from './locales.ts'
@@ -604,7 +604,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const selectedAccount = activeRegion?.accounts.find(account => account.selected)
   const credits = selectedAccount?.credits
   const creditsError = selectedAccount?.creditsError
-  const accountRows = useMemo(() => credits?.accounts ?? [], [credits])
+  const accountRows = useMemo(() => spendableCreditPackages(credits?.accounts ?? []), [credits])
   const activeAccounts = activeRegion?.accounts ?? []
   const displayNickname = selectedAccount?.nickname
   const displayExpiresAt = selectedAccount?.expiresAt
@@ -970,7 +970,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                           : <p style={bodyStyle}>{t('accessTokenExpires', { time: formatTime(displayExpiresAt) })}</p>}
 
                         <h4 style={sectionTitleStyle}>{t('creditsHeading')}</h4>
-                        {creditsError === undefined ? null : <p style={errorStyle}>{t('creditsError', { message: creditsError })}</p>}
+                        {creditsError === undefined ? null : <p style={errorStyle}>{creditsError === SESSION_EXPIRED_MESSAGE ? t('creditsSessionExpired') : t('creditsError', { message: creditsError })}</p>}
                         {credits === undefined
                           ? null
                           : (

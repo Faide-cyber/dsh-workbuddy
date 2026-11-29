@@ -88,6 +88,7 @@ export const en = {
   creditExpired: 'Expired',
   checkinNeedsScript: 'Turn on the check-in script first',
   creditsError: 'Credit unavailable: {message}',
+  creditsSessionExpired: 'Session expired. Sign in again in the WorkBuddy app (do not turn on a VPN while signing in - it raises the chance of the account being banned).',
 
   scopeHeading: 'Model scope',
   scopeFree: 'Free models only',
@@ -223,6 +224,7 @@ export const zh: Record<WorkBuddySettingsKey, string> = {
   creditExpired: '已失效',
   checkinNeedsScript: '请先开启签到脚本',
   creditsError: '积分查询失败：{message}',
+  creditsSessionExpired: '会话已失效，请重新登录（重新登录时不推荐开启VPN，以降低账号被封禁概率）',
 
   scopeHeading: '模型范围',
   scopeFree: '仅免费模型',
