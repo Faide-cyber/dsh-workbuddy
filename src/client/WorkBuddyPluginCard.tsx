@@ -112,6 +112,8 @@ const radioInputStyle: CSSProperties = { ...formControlStyle, flex: 'none', widt
 const accountItemStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, padding: 10, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' }
 /** The account in use answers "which one am I on?" with an outline, not a chip alone. */
 const accountItemSelectedStyle: CSSProperties = { borderColor: 'var(--dsw-alias-brand-primary)', boxShadow: 'inset 0 0 0 1px var(--dsw-alias-brand-primary)' }
+/** The manual sign-in fallback reads as a link, not a second primary button. */
+const loginLinkStyle: CSSProperties = { color: 'var(--dsw-alias-brand-primary, #4b8cff)', textDecoration: 'underline', wordBreak: 'break-all' }
 const accountMetaStyle: CSSProperties = { fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }
 /** A package inside the warning window. Tertiary weight first, not bright. */
 const expiringSoonStyle: CSSProperties = { fontSize: 12, lineHeight: '18px', fontWeight: 500, color: 'var(--dsw-alias-state-warn-primary, #d19100)' }
@@ -388,6 +390,17 @@ function ModelRow(props: {
  * used only to change state, and a successful change triggers a re-read so the
  * card never shows an optimistic value the host did not accept.
  */
+/**
+ * Where a started login is remembered across a page reload.
+ *
+ * A WebView without multi-window support navigates in place, so tapping the
+ * sign-in link unmounts this card while the host keeps its login state for
+ * {@link LOGIN_RESUME_TTL_MS}. Remembering the URL lets the remounted card
+ * resume polling instead of dropping the token the browser just issued.
+ */
+const LOGIN_RESUME_KEY = 'dsh-workbuddy.login'
+const LOGIN_RESUME_TTL_MS = 15 * 60 * 1000
+
 export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactElement {
   const t = props.t ?? ((key: WorkBuddySettingsKey) => key)
   const fixedRegion = props.region
@@ -398,6 +411,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | undefined>(undefined)
   const [waitingLogin, setWaitingLogin] = useState(false)
+  const [loginUrl, setLoginUrl] = useState<string | undefined>(undefined)
   const [loginRegion, setLoginRegion] = useState<'cn' | 'global'>('global')
   const [regionTab, setRegionTab] = useState<'cn' | 'global'>('cn')
   const [removeAccountId, setRemoveAccountId] = useState<string | undefined>(undefined)
@@ -535,6 +549,17 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     }
   }, [])
 
+  /** Stop waiting for a browser login and forget it across reloads. */
+  const endLogin = useCallback((): void => {
+    setWaitingLogin(false)
+    setLoginUrl(undefined)
+    try {
+      window.sessionStorage.removeItem(LOGIN_RESUME_KEY)
+    } catch {
+      // Nothing stored, nothing to clean up.
+    }
+  }, [])
+
   const onConnect = useCallback(async (region: 'cn' | 'global' = 'global'): Promise<void> => {
     if (controlKey === undefined) return
     setBusy(true)
@@ -542,21 +567,58 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     try {
       const result = await postControl(controlKey, { action: 'loginStart', region })
       if (!result.ok || result.authUrl === undefined) {
-        setWaitingLogin(false)
+        endLogin()
         setError(result.error ?? t('loginFailed', { message: t('requestFailed') }))
         return
       }
       setError(undefined)
+      setLoginUrl(result.authUrl)
       setWaitingLogin(true)
-      // The host opens this URL (openAuthUrl in oauth.ts) and it is the only
-      // opener: a second window.open here raced two tabs against one single-use
-      // login state, and whichever loaded first consumed it while the other
-      // showed the site's "login link incomplete" failure. The redundant
-      // "open login page" link is gone for the same reason — one button, one tab.
+      // The host still opens this URL itself (openAuthUrl in oauth.ts) and stays
+      // the only opener: a second automatic window.open raced two tabs against
+      // one single-use login state, and whichever loaded first consumed it while
+      // the other showed the site's "login link incomplete" failure. What the
+      // card adds is a link the *user* clicks, because a host with no desktop
+      // browser (an Android Host, a headless Linux box) cannot open anything and
+      // the authUrl would otherwise be lost.
+      try {
+        window.sessionStorage.setItem(LOGIN_RESUME_KEY, JSON.stringify({ authUrl: result.authUrl, region, startedAt: Date.now() }))
+      } catch {
+        // No sessionStorage: the card still polls, it just cannot survive a reload.
+      }
     } finally {
       if (mounted.current) setBusy(false)
     }
-  }, [controlKey, t])
+  }, [controlKey, t, endLogin])
+
+  // Resume a login this tab started before it navigated to the sign-in page.
+  useEffect(() => {
+    let raw: string | null = null
+    try {
+      raw = window.sessionStorage.getItem(LOGIN_RESUME_KEY)
+    } catch {
+      return
+    }
+    if (raw === null) return
+    let saved: { authUrl?: unknown; region?: unknown; startedAt?: unknown }
+    try {
+      saved = JSON.parse(raw) as typeof saved
+    } catch {
+      return
+    }
+    const fresh = typeof saved.startedAt === 'number' && Date.now() - saved.startedAt < LOGIN_RESUME_TTL_MS
+    if (!fresh || typeof saved.authUrl !== 'string' || saved.authUrl === '') {
+      try {
+        window.sessionStorage.removeItem(LOGIN_RESUME_KEY)
+      } catch {
+        // Nothing stored, nothing to clean up.
+      }
+      return
+    }
+    setLoginUrl(saved.authUrl)
+    setLoginRegion(saved.region === 'cn' ? 'cn' : 'global')
+    setWaitingLogin(true)
+  }, [])
 
   useEffect(() => {
     if (!waitingLogin || controlKey === undefined) return
@@ -564,17 +626,17 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
       void (async () => {
         const result = await postControl(controlKey, { action: 'loginPoll', region: loginRegion })
         if (!result.ok) {
-          setWaitingLogin(false)
+          endLogin()
           setError(t('loginFailed', { message: result.error ?? t('requestFailed') }))
           return
         }
         if (result.pending === true) return
-        setWaitingLogin(false)
+        endLogin()
         await load()
       })()
     }, LOGIN_POLL_INTERVAL_MS)
     return () => { clearInterval(timer) }
-  }, [waitingLogin, controlKey, load, loginRegion, t])
+  }, [waitingLogin, controlKey, load, loginRegion, t, endLogin])
 
   const onScope = useCallback((next: WorkBuddyModelScope): void => {
     // Always name the region: the host falls back to global when it is missing,
@@ -754,6 +816,13 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                     </span>
                   </div>
                   <p style={bodyStyle}>{t('signedOutHint')}</p>
+                  {waitingLogin && loginUrl !== undefined
+                    ? (
+                      <p style={bodyStyle}>
+                        <a href={loginUrl} target="_blank" rel="noreferrer" style={loginLinkStyle}>{t('loginOpenManually')}</a>
+                      </p>
+                    )
+                    : null}
                   {desktopEncryptedFields.length === 0
                     ? null
                     : <p style={bodyStyle}>{t('desktopEncryptedHint', { fields: desktopEncryptedFields.join(', ') })}</p>}
