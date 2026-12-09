@@ -216,3 +216,9 @@ export type WorkBuddyControlAction =
   | { action: 'setAutoCheckin'; enabled: boolean }
   | { action: 'setModelEnabled'; model: string; enabled: boolean; region?: 'cn' | 'global' }
   | { action: 'setModelsEnabled'; models: readonly string[]; enabled: boolean; region?: 'cn' | 'global' }
+  /**
+   * Import account rows from a pasted or picked JSON document. The body carries
+   * the document verbatim; the host parses it, so the card never has to know the
+   * accepted shapes.
+   */
+  | { action: 'importAccounts'; region: 'cn' | 'global'; document: string }

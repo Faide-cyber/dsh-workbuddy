@@ -35,6 +35,7 @@ import { buildGrowthEvent, GROWTH_NIGHT_KINDS, growthTaskSpec, inGrowthNightWind
 import { createProviderRows, type ProviderRows } from './provider-rows.ts'
 import { registerWorkBuddyStatusRoute } from './web-status.ts'
 import { createControlKey, registerWorkBuddyControlRoute } from './control-route.ts'
+import { readAccountsDocument } from './import-accounts.ts'
 import { WorkBuddyOAuthLogin } from './oauth.ts'
 import type { WorkBuddyModelInfo } from './catalog.ts'
 import type { WorkBuddyWebProbeSection } from './status-paths.ts'
@@ -878,6 +879,29 @@ export function apply(ctx: Context, config: Config): void {
       },
       setModelsEnabled: async (models, enabled, region) => {
         await applyModelSwitches(models, enabled, region)
+      },
+      importAccounts: async (region, document) => {
+        // Parsing is pure, so a malformed file costs no state change: nothing is
+        // written unless at least one row survived.
+        const parsed = readAccountsDocument(document, region)
+        const target = storeFor(region)
+        const written = parsed.accounts.length === 0
+          ? { added: [] as string[], updated: [] as string[] }
+          : await target.importCredentials(parsed.accounts.map(account => account.credential))
+        if (written.added.length > 0 || written.updated.length > 0) {
+          // Same follow-up as a fresh sign-in: the provider row exists before the
+          // picker reads the catalog, so an imported account is usable at once.
+          void syncProviderRows()
+          try {
+            const credential = await target.resolve()
+            catalogFor(region).setUpstream(await client.fetchModels(credential))
+          } catch {
+            // The import itself succeeded; an offline catalog is the next read's problem.
+          }
+          refreshModels()
+          if (region === 'cn') void refreshCredits()
+        }
+        return { ...written, rejected: parsed.rejected }
       },
       connectivity: async (region, accountId) => {
         try {
