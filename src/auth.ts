@@ -1158,6 +1158,49 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     return next
   }
 
+  /**
+   * Add many credentials in one write.
+   *
+   * A bulk import is one user gesture, so it must not rewrite the sidecar once
+   * per row, and it must not steal the selection: a user importing a file of
+   * captured sign-ins still expects the account they are working in to stay
+   * active. An id that is already stored keeps its row and only takes the newer
+   * token pair — importing a file twice is idempotent.
+   *
+   * @returns the ids added and the ids refreshed in place.
+   */
+  async importCredentials(credentials: readonly WorkBuddyCredential[]): Promise<{ added: string[]; updated: string[] }> {
+    const records = await this.readAccounts()
+    const added: string[] = []
+    const updated: string[] = []
+    for (const incoming of credentials) {
+      const next = normalizeRegionCredential(this.region, { ...incoming, source: 'dsh' })
+      const id = accountIdFor(this.region, next)
+      const existing = records.find(record => record.id === id)
+      if (existing === undefined) {
+        records.push({ id, credential: next, checkinEnabled: false })
+        added.push(id)
+        continue
+      }
+      // A re-import is a deliberate token refresh, so the newer pair wins while
+      // the row keeps its note and its check-in switch.
+      existing.credential = {
+        ...mergeAccountEdition(existing.credential, next),
+        accessToken: next.accessToken,
+        refreshToken: next.refreshToken,
+        expiresAtMs: next.expiresAtMs,
+        ...next.refreshExpiresAtMs === undefined ? {} : { refreshExpiresAtMs: next.refreshExpiresAtMs },
+        ...next.nickname === undefined ? {} : { nickname: next.nickname },
+      }
+      updated.push(id)
+      this.clearSessionDead(id)
+    }
+    if (added.length === 0 && updated.length === 0) return { added, updated }
+    if (this.selectedAccountId === undefined) this.selectedAccountId = added[0] ?? updated[0]
+    await this.persist()
+    return { added, updated }
+  }
+
   async setCheckinEnabled(accountId: string, enabled: boolean): Promise<void> {
     const records = await this.readAccounts()
     const record = records.find(item => item.id === accountId)

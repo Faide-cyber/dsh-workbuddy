@@ -134,6 +134,12 @@ const quotaLabelStyle: CSSProperties = { display: 'flex', justifyContent: 'space
 const modelRowStyle: CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, padding: '6px 0' }
 const modelBadgeStyle: CSSProperties = { display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }
 const modelRateStyle: CSSProperties = { fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }
+
+/** The import panel: a bordered block inside the account section. */
+const importPanelStyle: CSSProperties = { display: 'flex', flexDirection: 'column', gap: 8, padding: 12, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' }
+
+/** The paste box; monospaced because the content is a JSON document. */
+const importTextareaStyle: CSSProperties = { boxSizing: 'border-box', width: '100%', minHeight: 96, padding: 8, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 6, background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-primary)', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, monospace', fontSize: 12, lineHeight: '18px', resize: 'vertical' }
 const chipStyle: CSSProperties = {
   padding: '1px 8px', borderRadius: 999, fontSize: 11, lineHeight: '18px',
   background: 'var(--dsw-alias-state-success-subtle, rgba(34, 160, 107, 0.12))',
@@ -276,6 +282,8 @@ interface ControlResult {
   note?: string | null
   /** Outcome of a manual check-in: `checked-in`, `already-checked-in` or `error`. */
   checkin?: { state: string; reason?: string; claimed?: number }
+  /** What an account import actually wrote, plus the rows it refused. */
+  imported?: { added: readonly string[]; updated: readonly string[]; rejected: readonly { index: number; reason: string }[] }
 }
 
 interface ConnectivityFeedback {
@@ -317,6 +325,7 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
       pending?: boolean
       note?: string | null
       checkin?: { state?: string; reason?: string; claimed?: number }
+      imported?: { added?: unknown; updated?: unknown; rejected?: unknown }
     } | undefined
     // A probe can answer 200 with a non-`ok` state; that is a refusal the card
     // must show, not a success.
@@ -336,10 +345,123 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
         },
       },
       pending: payload?.pending === true,
+      ...describeImported(payload?.imported),
     }
   } catch (error: unknown) {
     return { ok: false, error: error instanceof Error ? error.message : String(error) }
   }
+}
+
+/**
+ * Shape the import result the host returned, dropping anything malformed.
+ *
+ * Counts are all the card shows, so a partially-trusted payload is fine: an
+ * unexpected type is treated as "nothing reported" rather than forwarded into
+ * the dialog as a broken object.
+ */
+function describeImported(value: unknown): Pick<ControlResult, 'imported'> {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const wrapped = value as Record<string, unknown>
+  const ids = (input: unknown): string[] => Array.isArray(input)
+    ? input.filter((item): item is string => typeof item === 'string')
+    : []
+  const rejected = Array.isArray(wrapped['rejected'])
+    ? wrapped['rejected'].flatMap((item): { index: number; reason: string }[] => {
+        if (typeof item !== 'object' || item === null || Array.isArray(item)) return []
+        const row = item as Record<string, unknown>
+        return typeof row['index'] === 'number' && typeof row['reason'] === 'string'
+          ? [{ index: row['index'], reason: row['reason'] }]
+          : []
+      })
+    : []
+  return { imported: { added: ids(wrapped['added']), updated: ids(wrapped['updated']), rejected } }
+}
+
+/**
+ * The account-import dialog.
+ *
+ * Two ways in, because both are real: a file picker for the exported document a
+ * user already has, and a paste box for the rows they copied out of one. The
+ * document is opaque here — the host parses it — so the dialog only decides when
+ * there is something to send and what to report afterwards.
+ */
+function ImportAccountsDialog(props: {
+  region: 'cn' | 'global'
+  t: WorkBuddyPluginCardInjected['t']
+  busy: boolean
+  report?: { added: number; updated: number; rejected: { index: number; reason: string }[] } | undefined
+  onClose: () => void
+  onSubmit: (document: string) => void
+}): ReactElement {
+  const { region, t, busy, report, onClose, onSubmit } = props
+  const [text, setText] = useState('')
+  const [fileName, setFileName] = useState<string | undefined>(undefined)
+  const [readError, setReadError] = useState<string | undefined>(undefined)
+
+  const pickFile = useCallback(async (file: File | undefined): Promise<void> => {
+    if (file === undefined) return
+    setReadError(undefined)
+    try {
+      const content = await file.text()
+      setText(content)
+      setFileName(file.name)
+    } catch (error: unknown) {
+      setFileName(undefined)
+      setReadError(error instanceof Error ? error.message : String(error))
+    }
+  }, [])
+
+  return (
+    <div style={importPanelStyle}>
+      <p style={bodyStyle}>{t('importAccountsHint')}</p>
+      <div style={rowStyle}>
+        <label style={{ ...buttonStyle, display: 'inline-flex', alignItems: 'center', cursor: 'pointer' }}>
+          {t('importPickFile')}
+          <input
+            type="file"
+            accept=".json,application/json"
+            style={{ display: 'none' }}
+            onChange={event => { void pickFile(event.currentTarget.files?.[0] ?? undefined); event.currentTarget.value = '' }}
+          />
+        </label>
+        <span style={modelRateStyle}>{fileName ?? t('importNoFile')}</span>
+      </div>
+      <textarea
+        value={text}
+        onChange={event => { setText(event.currentTarget.value); setFileName(undefined) }}
+        placeholder={t('importPastePlaceholder')}
+        rows={6}
+        spellCheck={false}
+        style={importTextareaStyle}
+      />
+      {readError === undefined ? null : <p style={errorStyle}>{t('importReadFailed', { message: readError })}</p>}
+      {report === undefined
+        ? null
+        : (
+          <div style={modelRateStyle}>
+            <p>{t('importDone', { added: report.added, updated: report.updated })}</p>
+            {report.rejected.length === 0
+              ? null
+              : (
+                <ul style={{ margin: '4px 0 0 18px', padding: 0 }}>
+                  {report.rejected.map(row => <li key={`${row.index}:${row.reason}`}>{t('importRejected', { index: row.index + 1, reason: row.reason })}</li>)}
+                </ul>
+              )}
+          </div>
+        )}
+      <div style={rowStyle}>
+        <button
+          type="button"
+          style={buttonStyle}
+          disabled={busy || text.trim() === ''}
+          onClick={() => { onSubmit(text) }}
+        >
+          {t('importSubmit')}
+        </button>
+        <button type="button" style={buttonStyle} onClick={onClose}>{t('cancelNote')}</button>
+      </div>
+    </div>
+  )
 }
 
 /** One model row: name, badges, and why it is or is not selectable. */
@@ -406,6 +528,10 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const [connectivityFeedback, setConnectivityFeedback] = useState<Record<string, ConnectivityFeedback>>({})
   const [checkinFeedback, setCheckinFeedback] = useState<Record<string, CheckinFeedback>>({})
   const [modelQuery, setModelQuery] = useState('')
+  /** Open state of the import dialog; the document lives in the input element. */
+  const [importOpen, setImportOpen] = useState(false)
+  /** Result of the last import, shown inside the dialog until it is closed. */
+  const [importReport, setImportReport] = useState<{ added: number; updated: number; rejected: { index: number; reason: string }[] } | undefined>(undefined)
   const mounted = useRef(true)
 
   const load = useCallback(async (forceCredits = false): Promise<void> => {
@@ -534,6 +660,23 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
         : item),
     }
   }, [])
+
+  /**
+   * Import every account row in a picked or pasted document.
+   *
+   * The host owns parsing and validation, so this only moves text and reports
+   * what came back. `applyPatch` is deliberately not used: how many rows land is
+   * only known after the write, and `load()` below paints the truth.
+   */
+  const onImportAccounts = useCallback(async (region: 'cn' | 'global', document: string): Promise<void> => {
+    const result = await runControl({ action: 'importAccounts', region, document })
+    const imported = result.imported
+    if (!result.ok || imported === undefined) {
+      setImportReport({ added: 0, updated: 0, rejected: [{ index: 0, reason: result.error ?? t('requestFailed') }] })
+      return
+    }
+    setImportReport({ added: imported.added.length, updated: imported.updated.length, rejected: [...imported.rejected] })
+  }, [runControl, t])
 
   const onConnect = useCallback(async (region: 'cn' | 'global' = 'global'): Promise<void> => {
     if (controlKey === undefined) return
@@ -938,7 +1081,30 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                              <div style={rowStyle}>
                                
                                <button type="button" style={buttonStyle} disabled={busy || controlKey === undefined} onClick={() => { void onConnect(cardRegion) }}>{t('addAccount')}</button>
+                               {/* Import sits beside the sign-in button: both add an
+                                   account, and the file path covers a sign-in that
+                                   already happened somewhere else. */}
+                               <button
+                                 type="button"
+                                 style={buttonStyle}
+                                 disabled={busy || controlKey === undefined}
+                                 onClick={() => { setImportReport(undefined); setImportOpen(true) }}
+                               >
+                                 {t('importAccounts')}
+                               </button>
                              </div>
+                             {importOpen
+                               ? (
+                                 <ImportAccountsDialog
+                                   region={cardRegion}
+                                   t={t}
+                                   busy={busy}
+                                   report={importReport}
+                                   onClose={() => { setImportOpen(false); setImportReport(undefined) }}
+                                   onSubmit={document => { void onImportAccounts(cardRegion, document) }}
+                                 />
+                               )
+                               : null}
                              <p style={modelRateStyle}>{t('refreshPolicyHint')}</p>
                              <div style={rowStyle}>
                                <label style={modelRateStyle}>{t('activeRefresh')} <input type="number" min={1} defaultValue={signedInStatus?.refreshPolicy?.activeMinutes ?? 15} onBlur={event => { void runControl({ action: 'setRefreshPolicy', activeMinutes: Number(event.currentTarget.value), inactiveMinutes: signedInStatus?.refreshPolicy?.inactiveMinutes ?? 60 }) }} style={numberInputStyle} /></label>

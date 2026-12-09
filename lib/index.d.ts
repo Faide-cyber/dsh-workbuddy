@@ -274,6 +274,16 @@ type WorkBuddyControlAction = {
   models: readonly string[];
   enabled: boolean;
   region?: 'cn' | 'global';
+} |
+/**
+ * Import account rows from a pasted or picked JSON document. The body carries
+ * the document verbatim; the host parses it, so the card never has to know the
+ * accepted shapes.
+ */
+{
+  action: 'importAccounts';
+  region: 'cn' | 'global';
+  document: string;
 };
 //#endregion
 //#region src/auth.d.ts
@@ -514,6 +524,21 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   clearSessionDead(accountId?: string): void;
   select(accountId: string): Promise<void>;
   importCredential(credential: WorkBuddyCredential, accountId?: string): Promise<WorkBuddyCredential>;
+  /**
+   * Add many credentials in one write.
+   *
+   * A bulk import is one user gesture, so it must not rewrite the sidecar once
+   * per row, and it must not steal the selection: a user importing a file of
+   * captured sign-ins still expects the account they are working in to stay
+   * active. An id that is already stored keeps its row and only takes the newer
+   * token pair — importing a file twice is idempotent.
+   *
+   * @returns the ids added and the ids refreshed in place.
+   */
+  importCredentials(credentials: readonly WorkBuddyCredential[]): Promise<{
+    added: string[];
+    updated: string[];
+  }>;
   setCheckinEnabled(accountId: string, enabled: boolean): Promise<void>;
   /** Store a note and return the normalized value kept, or undefined when cleared. */
   setNote(accountId: string, note: string): Promise<string | undefined>;

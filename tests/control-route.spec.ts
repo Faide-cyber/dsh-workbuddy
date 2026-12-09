@@ -176,3 +176,44 @@ describe('control route model switches', () => {
     expect(seen).toEqual([])
   })
 })
+
+describe('control route account import', () => {
+  it('carries a credential document past the size a switch would fit in', async () => {
+    // A real export is two JWTs per row, which is already close to 3 KB. The old
+    // 4 KB ceiling was sized for switches and would 413 this body outright.
+    const row = (uid: string): string => JSON.stringify({
+      uid,
+      access_token: `header.${Buffer.from(JSON.stringify({ sub: uid, 'x-pad': 'p'.repeat(1500) })).toString('base64url')}.sig`,
+      refresh_token: `header.${Buffer.from(JSON.stringify({ sub: uid, 'x-pad': 'q'.repeat(1500) })).toString('base64url')}.sig`,
+    })
+    const document = `[${row('uid-a')},${row('uid-b')}]`
+    expect(document.length).toBeGreaterThan(4096)
+
+    const seen: string[] = []
+    const result = await post({ action: 'importAccounts', region: 'cn', document }, deps({
+      importAccounts: async (region, text) => {
+        seen.push(`${region}:${text.length}`)
+        return { added: ['cn-a', 'cn-b'], updated: [], rejected: [] }
+      },
+    }))
+    expect(result.status).toBe(200)
+    expect(seen).toEqual([`cn:${document.length}`])
+    // The response reports counts; it must never echo the document back.
+    expect(result.body).toEqual({ state: 'ok', imported: { added: ['cn-a', 'cn-b'], updated: [], rejected: [] } })
+  })
+
+  it('rejects an import with no region or no document', async () => {
+    const writer = { importAccounts: async () => ({ added: [], updated: [], rejected: [] }) }
+    for (const body of [
+      { action: 'importAccounts', document: '[]' },
+      { action: 'importAccounts', region: 'eu', document: '[]' },
+      { action: 'importAccounts', region: 'cn', document: '' },
+      { action: 'importAccounts', region: 'cn', document: '   ' },
+      { action: 'importAccounts', region: 'cn', document: 7 },
+    ]) {
+      const result = await post(body, deps(writer))
+      expect(result.status).toBe(400)
+      expect(result.body).toEqual({ error: 'invalid action' })
+    }
+  })
+})
