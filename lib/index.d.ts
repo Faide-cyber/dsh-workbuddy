@@ -274,6 +274,10 @@ type WorkBuddyControlAction = {
   models: readonly string[];
   enabled: boolean;
   region?: 'cn' | 'global';
+} | {
+  action: 'factoryReset';
+} | {
+  action: 'update';
 };
 //#endregion
 //#region src/auth.d.ts

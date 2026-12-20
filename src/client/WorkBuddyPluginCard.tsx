@@ -114,6 +114,7 @@ const accountItemStyle: CSSProperties = { display: 'flex', flexDirection: 'colum
 const accountItemSelectedStyle: CSSProperties = { borderColor: 'var(--dsw-alias-brand-primary)', boxShadow: 'inset 0 0 0 1px var(--dsw-alias-brand-primary)' }
 /** The manual sign-in fallback reads as a link, not a second primary button. */
 const loginLinkStyle: CSSProperties = { color: 'var(--dsw-alias-brand-primary, #4b8cff)', textDecoration: 'underline', wordBreak: 'break-all' }
+const utilityLinkStyle: CSSProperties = { ...loginLinkStyle, fontSize: 12 }
 const accountMetaStyle: CSSProperties = { fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-label-tertiary)' }
 /** A package inside the warning window. Tertiary weight first, not bright. */
 const expiringSoonStyle: CSSProperties = { fontSize: 12, lineHeight: '18px', fontWeight: 500, color: 'var(--dsw-alias-state-warn-primary, #d19100)' }
@@ -322,7 +323,7 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
     } | undefined
     // A probe can answer 200 with a non-`ok` state; that is a refusal the card
     // must show, not a success.
-    if (payload !== undefined && payload.state !== undefined && payload.state !== 'ok' && payload.state !== 'cleared') {
+    if (payload !== undefined && payload.state !== undefined && !['ok', 'cleared', 'updated', 'up-to-date'].includes(payload.state)) {
       return { ok: false, error: payload.reason ?? payload.state }
     }
     const checkin = payload?.checkin
@@ -330,6 +331,8 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
       ok: true,
       ...typeof payload?.authUrl === 'string' && payload.authUrl !== '' ? { authUrl: payload.authUrl } : {},
       ...payload !== undefined && 'note' in payload ? { note: typeof payload.note === 'string' ? payload.note : null } : {},
+      ...payload?.state === 'updated' && typeof (payload as { version?: unknown }).version === 'string' ? { note: `Updated to ${(payload as { version: string }).version}` } : {},
+      ...payload?.state === 'up-to-date' ? { note: 'Already up to date.' } : {},
       ...checkin === undefined || typeof checkin.state !== 'string' ? {} : {
         checkin: {
           state: checkin.state,
@@ -420,6 +423,8 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const [connectivityFeedback, setConnectivityFeedback] = useState<Record<string, ConnectivityFeedback>>({})
   const [checkinFeedback, setCheckinFeedback] = useState<Record<string, CheckinFeedback>>({})
   const [modelQuery, setModelQuery] = useState('')
+  const [updateState, setUpdateState] = useState<string | undefined>(undefined)
+  const [resetConfirm, setResetConfirm] = useState(false)
   const mounted = useRef(true)
 
   const load = useCallback(async (forceCredits = false): Promise<void> => {
@@ -663,6 +668,24 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     void runControl({ action: 'clearProbe' })
   }, [runControl])
 
+  const onUpdate = useCallback(async (): Promise<void> => {
+    setUpdateState(t('updating'))
+    const result = await runControl({ action: 'update' })
+    if (!result.ok) setUpdateState(t('updateFailed', { message: result.error ?? t('requestFailed') }))
+    else if (result.note !== undefined) setUpdateState(result.note ?? t('updateUpToDate'))
+    else setUpdateState(t('updateUpToDate'))
+  }, [runControl, t])
+
+  const onFactoryReset = useCallback(async (): Promise<void> => {
+    if (!resetConfirm) {
+      setResetConfirm(true)
+      return
+    }
+    setResetConfirm(false)
+    const result = await runControl({ action: 'factoryReset' })
+    if (result.ok) setUpdateState(t('factoryResetDone'))
+  }, [resetConfirm, runControl, t])
+
   const selectedAccount = activeRegion?.accounts.find(account => account.selected)
   const credits = selectedAccount?.credits
   const creditsError = selectedAccount?.creditsError
@@ -769,8 +792,11 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
         aria-expanded={open}
         onClick={() => { setOpen(value => !value) }}
       >
-        <span style={headTextStyle}>
-          <span style={nameStyle}>{fixedRegion === 'cn' ? `${t('title')} · ${t('regionCn')}` : fixedRegion === 'global' ? `${t('title')} · ${t('regionGlobal')}` : t('title')}</span>
+           <span style={headTextStyle}>
+           <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+             <span style={nameStyle}>{fixedRegion === 'cn' ? `${t('title')} · ${t('regionCn')}` : fixedRegion === 'global' ? `${t('title')} · ${t('regionGlobal')}` : t('title')}</span>
+             <a href="https://github.com/Faide-cyber/dsh-workbuddy" target="_blank" rel="noreferrer" style={utilityLinkStyle} onClick={event => { event.stopPropagation() }}>{t('projectRepo')}</a>
+           </span>
           <span style={descriptionStyle}>{t('intro')}</span>
         </span>
         <ChevronDownOutline14 open={open} />
@@ -799,7 +825,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                         ))}
                       </div>
                      )}
-                  <div style={rowStyle}>
+                         <div style={rowStyle}>
                     <span style={statusStyle}>{waitingLogin ? t('connecting') : t('signedOut')}</span>
                     <span style={{ display: 'flex', gap: 8 }}>
                       <button type="button" style={buttonStyle} onClick={() => { void load(true) }} disabled={loading}>
@@ -813,8 +839,15 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                       >
                         {t('connect')}
                       </button>
-                    </span>
-                  </div>
+                           </span>
+                         </div>
+                         <div style={{ ...rowStyle, marginTop: 10 }}>
+                           <span style={modelRateStyle}>{updateState}</span>
+                           <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button>
+                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
+                           </span>
+                         </div>
                   <p style={bodyStyle}>{t('signedOutHint')}</p>
                   {waitingLogin && loginUrl !== undefined
                     ? (
@@ -1032,9 +1065,16 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                             >
                               {t('signOutAll')}
                             </button>
-                          </span>
-                        </div>
-                        {displayExpiresAt === undefined
+                         </span>
+                         </div>
+                         <div style={{ ...rowStyle, marginTop: 10 }}>
+                           <span style={modelRateStyle}>{updateState}</span>
+                           <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button>
+                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
+                           </span>
+                         </div>
+                         {displayExpiresAt === undefined
                           ? null
                           : <p style={bodyStyle}>{t('accessTokenExpires', { time: formatTime(displayExpiresAt) })}</p>}
 

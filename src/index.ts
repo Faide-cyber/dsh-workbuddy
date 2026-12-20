@@ -40,11 +40,10 @@ import { WorkBuddyOAuthLogin } from './oauth.ts'
 import type { WorkBuddyModelInfo } from './catalog.ts'
 import type { WorkBuddyWebProbeSection } from './status-paths.ts'
 import { clearHostHeartbeat, writeHostHeartbeat } from './host-heartbeat.ts'
-import { readWorkBuddySettings, sanitizeSavedConfig, writeWorkBuddySettings } from './settings-file.ts'
+import { readWorkBuddySettings, sanitizeSavedConfig, workBuddySettingsPath, writeWorkBuddySettings } from './settings-file.ts'
 import { WORKBUDDY_VERSION } from './version.ts'
 import { SESSION_EXPIRED_MESSAGE, type CheckinFailure } from './display.ts'
 import { updateFromGitHub } from './update.ts'
-import { workBuddySettingsPath } from './settings-file.ts'
 
 export {
   WORKBUDDY_PROVIDER,
@@ -879,10 +878,29 @@ export function apply(ctx: Context, config: Config): void {
       setModelEnabled: async (model, enabled, region) => {
         await applyModelSwitches([model], enabled, region)
       },
-      setModelsEnabled: async (models, enabled, region) => {
-        await applyModelSwitches(models, enabled, region)
-      },
-      connectivity: async (region, accountId) => {
+       setModelsEnabled: async (models, enabled, region) => {
+         await applyModelSwitches(models, enabled, region)
+       },
+       factoryReset: async () => {
+         oauth.cancel()
+         cnOauth.cancel()
+         await store.logout()
+         await cnStore.logout()
+         await rm(workBuddySettingsPath(), { force: true })
+         await Promise.all([
+           rm(workBuddyCatalogPath('global'), { force: true }),
+           rm(workBuddyCatalogPath('cn'), { force: true }),
+         ])
+         for (const key of Object.keys(saved)) delete (saved as Record<string, unknown>)[key]
+         catalog.setDisabled([])
+         cnCatalog.setDisabled([])
+         catalog.setScope('free')
+         cnCatalog.setScope('free')
+         void syncProviderRows()
+         refreshModels()
+       },
+       update: updateFromGitHub,
+       connectivity: async (region, accountId) => {
         try {
           const target = storeFor(region)
           const credential = accountId === undefined ? await target.resolve() : await target.resolveFor(accountId)
