@@ -219,3 +219,9 @@ export type WorkBuddyControlAction =
   | { action: 'factoryReset' }
   | { action: 'checkUpdate' }
   | { action: 'update' }
+  /**
+   * Import account rows from a pasted or picked JSON document. The body carries
+   * the document verbatim; the host parses it, so the card never has to know the
+   * accepted shapes.
+   */
+  | { action: 'importAccounts'; region: 'cn' | 'global'; document: string }

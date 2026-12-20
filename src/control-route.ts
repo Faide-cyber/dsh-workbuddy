@@ -25,8 +25,16 @@ import { requestIsTrusted } from './loopback.ts'
 import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH } from './status-paths.ts'
 import type { WorkBuddyControlAction, WorkBuddyModelScope } from './status-paths.ts'
 
-/** Largest control body accepted; these payloads are a few dozen bytes. */
-const MAX_BODY_BYTES = 4096
+/**
+ * Largest control body accepted.
+ *
+ * Every switch on this route carries a few dozen bytes, but an account import
+ * carries a credential document: one row is two JWTs, and a captured file of
+ * several accounts runs to tens of kilobytes. The ceiling stays bounded so a
+ * local process cannot stream a file into the host, and an oversized document is
+ * refused with a message that names the limit instead of a bare 413.
+ */
+const MAX_BODY_BYTES = 512 * 1024
 
 /** Constructor dependencies. */
 export interface WorkBuddyControlRouteOptions {
@@ -67,6 +75,13 @@ export interface WorkBuddyControlRouteOptions {
   factoryReset?: () => Promise<void>
   checkUpdate?: () => Promise<{ state: string; version?: string; reason?: string }>
   update?: () => Promise<{ state: string; version?: string; reason?: string }>
+  /**
+   * Import account rows from a JSON document for one region.
+   *
+   * Resolves with what actually landed so the card can report a count instead of
+   * assuming the whole file was accepted.
+   */
+  importAccounts?: (region: 'cn' | 'global', document: string) => Promise<{ added: string[]; updated: string[]; rejected: { index: number; reason: string }[] }>
   /**
    * Extra Host/Origin authorities for LAN DSH Web. Read live so a settings
    * edit applies without remounting the route. Default empty = loopback only.
@@ -211,6 +226,14 @@ export function parseAction(text: string): WorkBuddyControlAction | undefined {
   if (action === 'factoryReset') return { action }
   if (action === 'checkUpdate') return { action }
   if (action === 'update') return { action }
+  if (action === 'importAccounts') {
+    const region = wrapped['region']
+    const document = wrapped['document']
+    // The document is parsed by the host, so this only holds it: a non-string or
+    // an empty body is a caller bug, not a file worth reading.
+    if ((region !== 'cn' && region !== 'global') || typeof document !== 'string' || document.trim() === '') return undefined
+    return { action, region, document }
+  }
   return undefined
 }
 
@@ -348,6 +371,13 @@ export function workBuddyAiControlHandler(
           if (deps.update === undefined) throw new Error('update is unavailable')
           json(res, 200, await deps.update())
           return
+        case 'importAccounts': {
+          if (deps.importAccounts === undefined) throw new Error('account import is unavailable')
+          const imported = await deps.importAccounts(action.region, action.document)
+          // Counts and per-row reasons only: the response never echoes a token.
+          json(res, 200, { state: 'ok', imported })
+          return
+        }
       }
     } catch (error: unknown) {
       json(res, 500, { error: safeControlError(error) })
