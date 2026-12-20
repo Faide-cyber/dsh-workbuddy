@@ -43,7 +43,7 @@ import { clearHostHeartbeat, writeHostHeartbeat } from './host-heartbeat.ts'
 import { readWorkBuddySettings, sanitizeSavedConfig, workBuddySettingsPath, writeWorkBuddySettings } from './settings-file.ts'
 import { WORKBUDDY_VERSION } from './version.ts'
 import { SESSION_EXPIRED_MESSAGE, type CheckinFailure } from './display.ts'
-import { updateFromGitHub } from './update.ts'
+import { checkGitHubUpdate, updateFromGitHub } from './update.ts'
 
 export {
   WORKBUDDY_PROVIDER,
@@ -899,6 +899,7 @@ export function apply(ctx: Context, config: Config): void {
          void syncProviderRows()
          refreshModels()
        },
+       checkUpdate: checkGitHubUpdate,
        update: updateFromGitHub,
        connectivity: async (region, accountId) => {
         try {

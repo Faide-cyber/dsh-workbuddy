@@ -65,6 +65,7 @@ export interface WorkBuddyControlRouteOptions {
    */
   setModelsEnabled?: (models: readonly string[], enabled: boolean, region?: 'cn' | 'global') => Promise<void>
   factoryReset?: () => Promise<void>
+  checkUpdate?: () => Promise<{ state: string; version?: string; reason?: string }>
   update?: () => Promise<{ state: string; version?: string; reason?: string }>
   /**
    * Extra Host/Origin authorities for LAN DSH Web. Read live so a settings
@@ -208,6 +209,7 @@ export function parseAction(text: string): WorkBuddyControlAction | undefined {
     return { action, models: ids, enabled, ...region === undefined ? {} : { region } }
   }
   if (action === 'factoryReset') return { action }
+  if (action === 'checkUpdate') return { action }
   if (action === 'update') return { action }
   return undefined
 }
@@ -337,6 +339,10 @@ export function workBuddyAiControlHandler(
           if (deps.factoryReset === undefined) throw new Error('factory reset is unavailable')
           await deps.factoryReset()
           json(res, 200, { state: 'ok' })
+          return
+        case 'checkUpdate':
+          if (deps.checkUpdate === undefined) throw new Error('update check is unavailable')
+          json(res, 200, await deps.checkUpdate())
           return
         case 'update':
           if (deps.update === undefined) throw new Error('update is unavailable')
