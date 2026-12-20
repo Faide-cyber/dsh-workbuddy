@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-65a30d?style=flat" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/dsh-0.2.x-4f46e5?style=flat" alt="DSH 0.2.x">
+  <img src="https://img.shields.io/badge/dsh-0.2.x%20%7C%200.3.x-4f46e5?style=flat" alt="DSH 0.2.x / 0.3.x">
   <img src="https://img.shields.io/badge/providers-two-0ea5e9?style=flat" alt="two providers">
   <img src="https://img.shields.io/badge/prices-live_catalog-brightgreen?style=flat" alt="prices from the live catalog">
   <img src="https://img.shields.io/badge/runtime_dependencies-zero-brightgreen?style=flat" alt="zero runtime dependencies">
@@ -20,7 +20,7 @@
 - **账号**：区域隔离的多账号列表、显式切换、余额显示与预警；提供账号备注功能；已支持接入教育公益版；插件副本与桌面 auth 文件分离
 - **一键签到**：支持的个人账号可一键收取每日签到、猫猫旅行、成长中心全部任务（签到 / 猫猫旅行）；提供自动签到，默认关闭
 - **设备隔离**：各自的凭据、模型目录、余额相互隔离；切换账号不影响在途请求
-- **开箱即用**：安装并启用插件后，在 DSH 中直接使用，无需额外配置；现已支持 0.2.x 桌面端
+- **开箱即用**：安装并启用插件后，在 DSH 中直接使用，无需额外配置；现已支持 0.2.x 与 0.3.x 桌面端
 
 <p align="center">
   <img src="./docs/card-accounts.png" alt="DSH WorkBuddy 设置卡片：账号与余额" width="46%">
@@ -137,7 +137,7 @@ dsh plugin --profile web exec dsh-workbuddy logout
 | 国内版每个请求都 400 `code 11128` | 国内网关按**字面连续子串**匹配 DSH 自己提示词里的原文：最初是身份横幅 `DeepSeek Harness`，2026-10-27 起扩大到其他段落，实测最小触发串是 112 字符、顺序敏感、确定性的 `Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve to the workspace root`（出自 `@deepseek-ai/dsh-file-reference`）。插件转发前做两层处理，都无需设置：**语义层**把已登记的原文改写成同义句（国际/国内两个区都生效；无命中时逐字节不动，不破坏前缀缓存）；**结构层**两个区都跑，把过长的连续片段用换行打断——空格处换成换行，中文段落则在词句边界**插入**换行且不在行首留标点。这样长度 ≥40 的含空格片段不再存在；**无空格的长 ASCII 串**（URL、base64、`a/b/c` 这类斜杠串）打不断，属已知上限。网关只扫 `system` 与 `assistant`，不扫 `user`/`tool`，所以这两类不做改动。若你绕过插件，或上游再收紧，可在 `cordis.patch.yml` 给 `@deepseek-ai/dsh-system-prompt` 设 `includeHarnessIdentity: false` |
 | 国际版每个请求都 400 `code 11128` | 两种成因，看 `msg`：`request illegal` 是缺 `X-Conversation-ID`、`X-Conversation-Request-ID`、`X-Conversation-Message-ID`（1.0.15 起自动补齐）；`Illegal API invocation from an unapproved channel` 是内容级字面指纹（2026-10-30 起国际网关也启用），1.0.23 起与国内走同一套两层处理，无需设置。 |
 | 某模型默认推理档位下每个请求都 400 `code 11133`（或上下文压缩每次必挂） | 上游该行同时声明了两个矛盾的标记：`onlyReasoning: true`（只能思考）和 `canDisableThinking: true`（思考能关）。1.0.23 及之前插件信了后者，把「关闭」档翻译成字符串 `off` 交给 pi-ai，界面不选档位时它就真的写进请求体，上游不认，回这个业务码。压缩每次必挂是同一个原因：`dsh-compaction-basic` 组装摘要请求时不传 `reasoningEffort`，所以必然落在 `off` 上。1.0.24 起 `onlyReasoning` 优先：「关闭」档不再暴露，默认请求不带 `reasoning_effort`，由插件补 `high`。受影响行：`deepseek-v4.1-flash`、`kimi-k2.8-preview`（国内），`glm-5.3`、`glm-5.3-flash`、`gpt-6-astra`（国际）。升级插件并重启 DSH 即可，无需改配置。 |
-| DSH 升级后插件不加载 / 提示 incompatible-version | 声明支持 DSH `>=0.2.0-rc.2 <0.2.1-0 \|\| >=0.2.1-rc.1 <0.3.0-0`（1.0.20 起写在 `engines.dsh`）；更旧的插件版本需要 `dsh plugin --profile desktop allow-version dsh-workbuddy@<版本> --dsh-version <当前版本> --accept-risk` |
+| DSH 升级后插件不加载 / 提示 incompatible-version | 声明支持 DSH `>=0.2.0-rc.2 <0.2.1-0 \|\| >=0.2.1-rc.1 <0.3.0-0 \|\| >=0.3.0-rc.4 <0.4.0-0`（写在 `engines.dsh`）；更旧的插件版本需要 `dsh plugin --profile desktop allow-version dsh-workbuddy@<版本> --dsh-version <当前版本> --accept-risk` |
 
 ```sh
 dsh plugin --profile web exec dsh-workbuddy doctor

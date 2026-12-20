@@ -18,6 +18,17 @@ All notable changes to this project are documented here. The format follows [Kee
 - New `src/client/checkin-notice.ts`: the browser half polls `/status` every five minutes and raises one notification per new check-in failure, deduplicated by timestamp in `localStorage`, permission requested only when a notice is about to fire. `/status` gained `checkinError: { message, at }` per account. A denied permission or a host without a channel falls back to the card.
 - Known limits unchanged: the notice reports an existing outcome and changes no check-in or claim behaviour; a revoked session can only be recovered by signing in again.
 
+## [1.0.27] - 2026-12-20
+
+### Fixed
+
+- Credit rows now sort by soonest expiry, then remaining balance for equal expiries, so imminent packs are no longer buried below distant full packs.
+- Declared compatibility with DSH 0.3.0-rc.4 and the rest of the 0.3.x line, with matching DSH peer ranges.
+
+### Changed
+
+- The React peer now covers both React 18 and React 19 runtimes.
+
 ## [1.0.25] - 2026-11-17
 
 ### Changed
