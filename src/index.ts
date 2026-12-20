@@ -19,12 +19,13 @@
  */
 
 import type { Context } from '@deepseek-ai/cordis'
+import { rm } from 'node:fs/promises'
 import z from '@deepseek-ai/schemastery'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 import type {} from '@deepseek-ai/dsh-attachment'
 import { WorkBuddyAccountStore, type WorkBuddyCredential } from './auth.ts'
 import { WorkBuddyCatalog, type WorkBuddyModelScope } from './catalog.ts'
-import { catalogRefreshDue, drawCatalogJitter, readCatalogSnapshot, writeCatalogSnapshot } from './catalog-cache.ts'
+import { catalogRefreshDue, drawCatalogJitter, readCatalogSnapshot, workBuddyCatalogPath, writeCatalogSnapshot } from './catalog-cache.ts'
 import { applyModelSwitchWrite } from './model-switches.ts'
 import { createWorkBuddyAdapter, declaredFixedEffort, WORKBUDDY_CN_DISPLAY_NAME, WORKBUDDY_CN_PROVIDER, WORKBUDDY_DISPLAY_NAME, WORKBUDDY_PROVIDER } from './adapter.ts'
 import { createWorkBuddyShim } from './shim.ts'
@@ -42,6 +43,8 @@ import { clearHostHeartbeat, writeHostHeartbeat } from './host-heartbeat.ts'
 import { readWorkBuddySettings, sanitizeSavedConfig, writeWorkBuddySettings } from './settings-file.ts'
 import { WORKBUDDY_VERSION } from './version.ts'
 import { SESSION_EXPIRED_MESSAGE, type CheckinFailure } from './display.ts'
+import { updateFromGitHub } from './update.ts'
+import { workBuddySettingsPath } from './settings-file.ts'
 
 export {
   WORKBUDDY_PROVIDER,

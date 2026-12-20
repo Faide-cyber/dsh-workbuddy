@@ -216,3 +216,5 @@ export type WorkBuddyControlAction =
   | { action: 'setAutoCheckin'; enabled: boolean }
   | { action: 'setModelEnabled'; model: string; enabled: boolean; region?: 'cn' | 'global' }
   | { action: 'setModelsEnabled'; models: readonly string[]; enabled: boolean; region?: 'cn' | 'global' }
+  | { action: 'factoryReset' }
+  | { action: 'update' }
