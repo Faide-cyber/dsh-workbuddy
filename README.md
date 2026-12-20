@@ -6,7 +6,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-65a30d?style=flat" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/dsh-0.2.x-4f46e5?style=flat" alt="DSH 0.2.x">
+  <img src="https://img.shields.io/badge/dsh-0.2.x%20%7C%200.3.x-4f46e5?style=flat" alt="DSH 0.2.x / 0.3.x">
   <img src="https://img.shields.io/badge/providers-two-0ea5e9?style=flat" alt="two providers">
   <img src="https://img.shields.io/badge/prices-live_catalog-brightgreen?style=flat" alt="prices from the live catalog">
   <img src="https://img.shields.io/badge/runtime_dependencies-zero-brightgreen?style=flat" alt="zero runtime dependencies">
@@ -20,7 +20,7 @@
 - **Accounts**: region-isolated multi-account list, explicit switching, credit display and warnings; accounts can be given their own names; education accounts are now supported; the plugin's copies are kept apart from the desktop auth files
 - **One-click check-in**: daily check-in, the cat's growth trip and every growth-center task (签到 / 猫猫旅行) collected in a single action for supported personal accounts; auto check-in is available and off by default
 - **Device isolation**: each account's credential, its model catalog and its credit balance stand apart; switching accounts never touches in-flight requests
-- **Works out of the box**: install it, enable it, and use it from DSH — no extra configuration; DSH 0.2.x desktop is supported today
+- **Works out of the box**: install it, enable it, and use it from DSH — no extra configuration; DSH 0.2.x and 0.3.x desktop are supported today
 
 <p align="center">
   <img src="./docs/card-accounts.png" alt="DSH WorkBuddy settings card: accounts and credits" width="46%">
@@ -137,7 +137,7 @@ dsh plugin --profile web exec dsh-workbuddy logout
 | 400 code 11128 on every request (domestic region) | The domestic gateway matches **literal character runs** taken from DSH's own prompt text: first the `DeepSeek Harness` identity banner, then (from 2026-10-27) other paragraphs — the smallest run found so far is the 112-character, order-sensitive, deterministic `Tokens prefixed with @ are paths the user explicitly referenced. Relative paths resolve to the workspace root` (from `@deepseek-ai/dsh-file-reference`). Before forwarding, the plugin applies two layers, neither needing setup: a **semantic layer** that rewords registered phrases into equivalents (active in both regions; byte-identical when nothing matches, so the prefix cache survives), and a **structural layer** that runs in both regions and breaks long stretches with line feeds — a space becomes a line feed, and Chinese text gets a line feed **inserted** at a word boundary, never in front of punctuation. No whitespace-bearing stretch of 40 or more characters survives that; **space-free long ASCII runs** (URLs, base64, `a/b/c`-style paths) cannot be broken, which is the known ceiling. The gateway scans `system` and `assistant` only, not `user`/`tool`, so those are left untouched. If you bypass the plugin or the gateway narrows further, set `includeHarnessIdentity: false` on `@deepseek-ai/dsh-system-prompt` in `cordis.patch.yml` instead. |
 | 400 code 11128 on every request (international region) | Two causes, distinguished by `msg`: `request illegal` means the `X-Conversation-ID`, `X-Conversation-Request-ID` and `X-Conversation-Message-ID` trio is missing (supplied automatically since 1.0.15); `Illegal API invocation from an unapproved channel` is the content-level literal fingerprint (enabled on the international gateway on 2026-10-30), and since 1.0.23 it gets the same two layers as the domestic region with no setup. |
 | 400 code 11133 on a model's default thinking level (every request, or every context compaction) | The row declares contradictory flags upstream: `onlyReasoning: true` (only ever thinks) together with `canDisableThinking: true`. Until 1.0.23 the plugin trusted the second and handed pi-ai the string `off` for the "off" level; a request that selected no level then emitted `reasoning_effort: "off"`, which the provider rejects with this code. Compaction hit it every time because `dsh-compaction-basic` assembles its summarisation call without a `reasoningEffort`. Since 1.0.24 `onlyReasoning` wins: the "off" level is no longer exposed, the default request carries no `reasoning_effort`, and the plugin supplies `high`. Affected rows: `deepseek-v4.1-flash`, `kimi-k2.8-preview` (domestic); `glm-5.3`, `glm-5.3-flash`, `gpt-6-astra` (international). Upgrade the plugin and restart DSH; no config change. |
-| Plugin does not load after a DSH upgrade / `incompatible-version` | Declared support is DSH `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0` (in `engines.dsh` since 1.0.20). An older plugin version needs `dsh plugin --profile desktop allow-version dsh-workbuddy@<version> --dsh-version <running version> --accept-risk`. |
+| Plugin does not load after a DSH upgrade / `incompatible-version` | Declared support is DSH `>=0.2.0-rc.2 <0.2.1-0 || >=0.2.1-rc.1 <0.3.0-0 || >=0.3.0-rc.4 <0.4.0-0` (in `engines.dsh`). An older plugin version needs `dsh plugin --profile desktop allow-version dsh-workbuddy@<version> --dsh-version <running version> --accept-risk`. |
 
 ```sh
 dsh plugin --profile web exec dsh-workbuddy doctor

@@ -27,8 +27,14 @@ describe('dsh version ranges', () => {
     }
   })
 
-  it('still refuses a version below the floor or past the 0.3 line', () => {
-    for (const version of ['0.1.7', '0.2.0-rc.1', '0.3.0-rc.1', '0.3.0']) {
+  it('admits the supported 0.3 line', () => {
+    for (const version of ['0.3.0-rc.4', '0.3.0', '0.3.1']) {
+      expect(satisfies(version, DSH_RANGE), version).toBe(true)
+    }
+  })
+
+  it('refuses versions below the floor or past the supported 0.3 line', () => {
+    for (const version of ['0.1.7', '0.2.0-rc.1', '0.4.0-rc.1', '0.4.0']) {
       expect(satisfies(version, DSH_RANGE), version).toBe(false)
     }
   })
@@ -41,7 +47,7 @@ describe('dsh version ranges', () => {
     expect(satisfies('0.2.1-rc.3', naiveCaret)).toBe(false)
     expect(satisfies('0.2.1-rc.3', naiveCaret, true)).toBe(true)
 
-    const versions = ['0.1.7', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.3', '0.2.1', '0.2.2', '0.2.9', '0.3.0-rc.1', '0.3.0']
+    const versions = ['0.1.7', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-rc.1', '0.2.1-rc.3', '0.2.1', '0.2.2', '0.2.9', '0.3.0-rc.3', '0.3.0-rc.4', '0.3.0', '0.3.1', '0.4.0-rc.1', '0.4.0']
     for (const version of versions) {
       expect(satisfies(version, DSH_RANGE), version)
         .toBe(satisfies(version, DSH_RANGE, true))

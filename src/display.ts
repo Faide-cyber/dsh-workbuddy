@@ -70,11 +70,10 @@ export function isSessionRevoked(
 }
 
 /**
- * Packages worth rendering, biggest first. A spent pack (`remain <= 0`) only
- * repeats "已使用 100 / 100" dozens of times and pushes the usable ones off
- * screen; an expired pack has credit on paper and none in practice, so it goes
- * with them. Ties break by the sooner expiry, which is the one worth spending
- * first.
+ * Packages worth rendering, soonest expiry first. A spent pack (`remain <= 0`)
+ * only repeats "已使用 100 / 100" and an expired pack has credit on paper but
+ * none in practice, so both are omitted. When expiry ties, show the larger
+ * remaining balance first; packs without an expiry stay last.
  */
 export function spendableCreditPackages<T extends { remain: number; expiresAt?: number }>(
   accounts: readonly T[],
@@ -82,8 +81,12 @@ export function spendableCreditPackages<T extends { remain: number; expiresAt?: 
 ): T[] {
   return accounts
     .filter(account => account.remain > 0 && (account.expiresAt === undefined || account.expiresAt > now))
-    .sort((left, right) => right.remain - left.remain
-      || (left.expiresAt ?? Number.POSITIVE_INFINITY) - (right.expiresAt ?? Number.POSITIVE_INFINITY))
+    .sort((left, right) => {
+      const leftExpiry = left.expiresAt ?? Number.POSITIVE_INFINITY
+      const rightExpiry = right.expiresAt ?? Number.POSITIVE_INFINITY
+      if (leftExpiry !== rightExpiry) return leftExpiry - rightExpiry
+      return right.remain - left.remain
+    })
 }
 
 /** One check-in failure the card last saw, keyed by account. */

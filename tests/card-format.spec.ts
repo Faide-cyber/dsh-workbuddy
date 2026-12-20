@@ -46,16 +46,16 @@ describe('spendableCreditPackages', () => {
     expect(spendableCreditPackages(packs, now).map(pack => pack.packageName)).toEqual(['live', 'no-expiry'])
   })
 
-  it('puts the biggest balance first and breaks ties by the sooner expiry', () => {
+  it('puts the soonest expiry first and breaks ties by the biggest balance', () => {
     const now = 1_000
     const packs = [
-      { packageName: 'small', remain: 6, expiresAt: now + 9_000 },
+      { packageName: 'small-soon', remain: 6, expiresAt: now + 2_000 },
       { packageName: 'big-later', remain: 118, expiresAt: now + 9_000 },
-      { packageName: 'big-sooner', remain: 118, expiresAt: now + 2_000 },
+      { packageName: 'small-later', remain: 6, expiresAt: now + 9_000 },
       { packageName: 'no-expiry', remain: 5 },
     ]
     expect(spendableCreditPackages(packs, now).map(pack => pack.packageName))
-      .toEqual(['big-sooner', 'big-later', 'small', 'no-expiry'])
+      .toEqual(['small-soon', 'big-later', 'small-later', 'no-expiry'])
   })
 })
 
