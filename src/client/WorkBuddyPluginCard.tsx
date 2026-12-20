@@ -428,6 +428,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const [modelQuery, setModelQuery] = useState('')
   const [updateState, setUpdateState] = useState<string | undefined>(undefined)
   const [updateAvailable, setUpdateAvailable] = useState(false)
+  const [updateConfirm, setUpdateConfirm] = useState(false)
   const [resetConfirm, setResetConfirm] = useState(false)
   const mounted = useRef(true)
 
@@ -673,6 +674,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   }, [runControl])
 
   const onUpdate = useCallback(async (): Promise<void> => {
+    setUpdateConfirm(false)
     setUpdateState(t('updating'))
     const result = await runControl({ action: 'update' })
     if (!result.ok) setUpdateState(t('updateFailed', { message: result.error ?? t('requestFailed') }))
@@ -824,9 +826,18 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', padding: '0 14px 10px' }}>
          <a href="https://github.com/Faide-cyber/dsh-workbuddy" target="_blank" rel="noreferrer" style={utilityLinkStyle}>{t('projectRepo')}</a>
          {updateState === undefined ? null : <span style={modelRateStyle}>{updateState}</span>}
-         {updateAvailable ? <button type="button" style={toolbarButtonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button> : null}
+         {updateAvailable ? <button type="button" style={toolbarButtonStyle} disabled={busy} onClick={() => { setUpdateConfirm(true) }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button> : null}
          <button type="button" style={toolbarButtonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
        </div>
+       {updateConfirm
+         ? <div role="dialog" aria-live="polite" style={{ margin: '0 14px 10px', padding: 12, border: '1px solid var(--dsw-alias-border-l2)', borderRadius: 8, background: 'var(--dsw-alias-bg-layer-1)' }}>
+             <p style={bodyStyle}>{t('updateConfirm')}</p>
+             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+               <button type="button" style={buttonStyle} onClick={() => { setUpdateConfirm(false) }}>{t('updateConfirmNo')}</button>
+               <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{t('updateConfirmYes')}</button>
+             </div>
+           </div>
+         : null}
 
        {open
         ? (

@@ -12,6 +12,12 @@ const INSTALL_ROOT = dirname(PACKAGE_ROOT)
 const COPY_ENTRIES = ['lib', 'docs', 'package.json', 'README.md', 'README.zh.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'LICENSE', 'cordis.patch.yml']
 interface ReleaseInfo { tag: string; assetUrl: string }
 
+function isNewer(left: string, right: string): boolean {
+  const a = left.split('.').map(Number)
+  const b = right.split('.').map(Number)
+  return (a[0] ?? 0) > (b[0] ?? 0) || a[0] === b[0] && ((a[1] ?? 0) > (b[1] ?? 0) || a[1] === b[1] && (a[2] ?? 0) > (b[2] ?? 0))
+}
+
 function getJson(url: string): Promise<any> {
   return new Promise((resolve, reject) => {
     const request = fetch(url, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': `dsh-workbuddy/${WORKBUDDY_VERSION}` } })
@@ -31,7 +37,7 @@ export async function checkGitHubUpdate(): Promise<{ state: string; version?: st
       ? release.assets.find((item: any) => typeof item?.browser_download_url === 'string' && item.browser_download_url.endsWith('.tgz'))
       : undefined
     if (asset === undefined) throw new Error('release has no tgz asset')
-    return tag === WORKBUDDY_VERSION ? { state: 'up-to-date', version: tag } : { state: 'available', version: tag }
+    return isNewer(tag, WORKBUDDY_VERSION) ? { state: 'available', version: tag } : { state: 'up-to-date', version: tag }
   } catch (error: unknown) {
     return { state: 'error', reason: error instanceof Error ? error.message : String(error) }
   }
@@ -51,7 +57,7 @@ async function latestRelease(): Promise<ReleaseInfo> {
 export async function updateFromGitHub(): Promise<{ state: string; version?: string; reason?: string }> {
   try {
     const { tag, assetUrl } = await latestRelease()
-    if (tag === WORKBUDDY_VERSION) return { state: 'up-to-date', version: tag }
+    if (!isNewer(tag, WORKBUDDY_VERSION)) return { state: 'up-to-date', version: tag }
     const response = await fetch(assetUrl, { headers: { 'User-Agent': `dsh-workbuddy/${WORKBUDDY_VERSION}` } })
     if (!response.ok) throw new Error(`download HTTP ${response.status}`)
     const bytes = Buffer.from(await response.arrayBuffer())
