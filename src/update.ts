@@ -58,7 +58,7 @@ export async function updateFromGitHub(): Promise<{ state: string; version?: str
     const updateRoot = join(resolveDshHome(), 'storages', 'dsh-workbuddy', 'updates', tag)
     rmSync(updateRoot, { recursive: true, force: true })
     mkdirSync(updateRoot, { recursive: true })
-    const tgz = join(updateRoot, basename(asset.browser_download_url))
+    const tgz = join(updateRoot, basename(assetUrl))
     writeFileSync(tgz, bytes)
     const result = spawnSync('npm.cmd', ['install', '--prefix', updateRoot, '--ignore-scripts', '--no-package-lock', tgz], { encoding: 'utf8', timeout: 120_000, shell: true })
     if (result.status !== 0) throw new Error((result.stderr || result.stdout || 'npm install failed').slice(-500))

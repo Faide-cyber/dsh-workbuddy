@@ -274,7 +274,8 @@ interface ControlResult {
   ok: boolean
   error?: string
   authUrl?: string
-  pending?: boolean
+    pending?: boolean
+    version?: string
   /** Normalized note the host stored, so the card need not re-read the document. */
   note?: string | null
   /** Outcome of a manual check-in: `checked-in`, `already-checked-in` or `error`. */
@@ -317,13 +318,14 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
       state?: string
       reason?: string
       authUrl?: string
-      pending?: boolean
-      note?: string | null
+       pending?: boolean
+       version?: string
+       note?: string | null
       checkin?: { state?: string; reason?: string; claimed?: number }
     } | undefined
     // A probe can answer 200 with a non-`ok` state; that is a refusal the card
     // must show, not a success.
-    if (payload !== undefined && payload.state !== undefined && !['ok', 'cleared', 'updated', 'up-to-date'].includes(payload.state)) {
+    if (payload !== undefined && payload.state !== undefined && !['ok', 'cleared', 'updated', 'up-to-date', 'available'].includes(payload.state)) {
       return { ok: false, error: payload.reason ?? payload.state }
     }
     const checkin = payload?.checkin
@@ -333,6 +335,7 @@ async function postControl(key: string, body: unknown): Promise<ControlResult> {
       ...payload !== undefined && 'note' in payload ? { note: typeof payload.note === 'string' ? payload.note : null } : {},
       ...payload?.state === 'updated' && typeof (payload as { version?: unknown }).version === 'string' ? { note: `Updated to ${(payload as { version: string }).version}` } : {},
       ...payload?.state === 'up-to-date' ? { note: 'Already up to date.' } : {},
+      ...payload?.state === 'available' && typeof payload.version === 'string' ? { note: `Update available: ${payload.version}` } : {},
       ...checkin === undefined || typeof checkin.state !== 'string' ? {} : {
         checkin: {
           state: checkin.state,
@@ -424,6 +427,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
   const [checkinFeedback, setCheckinFeedback] = useState<Record<string, CheckinFeedback>>({})
   const [modelQuery, setModelQuery] = useState('')
   const [updateState, setUpdateState] = useState<string | undefined>(undefined)
+  const [updateAvailable, setUpdateAvailable] = useState(false)
   const [resetConfirm, setResetConfirm] = useState(false)
   const mounted = useRef(true)
 
@@ -676,6 +680,18 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     else setUpdateState(t('updateUpToDate'))
   }, [runControl, t])
 
+  const onCheckUpdate = useCallback(async (): Promise<void> => {
+    const result = await runControl({ action: 'checkUpdate' })
+    if (!result.ok) {
+      setUpdateAvailable(false)
+      setUpdateState(t('updateFailed', { message: result.error ?? t('requestFailed') }))
+      return
+    }
+    const available = result.note?.startsWith('Update available: ') === true
+    setUpdateAvailable(available)
+    setUpdateState(available ? result.note ?? t('updateUpToDate') : t('updateUpToDate'))
+  }, [runControl, t])
+
   const onFactoryReset = useCallback(async (): Promise<void> => {
     if (!resetConfirm) {
       setResetConfirm(true)
@@ -784,6 +800,10 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     if (!open) wasOpen.current = false
   }, [open])
 
+  useEffect(() => {
+    if (controlKey !== undefined) void onCheckUpdate()
+  }, [controlKey, onCheckUpdate])
+
   return (
     <div style={cardStyle}>
       <button
@@ -795,14 +815,20 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
            <span style={headTextStyle}>
            <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
              <span style={nameStyle}>{fixedRegion === 'cn' ? `${t('title')} · ${t('regionCn')}` : fixedRegion === 'global' ? `${t('title')} · ${t('regionGlobal')}` : t('title')}</span>
-             <a href="https://github.com/Faide-cyber/dsh-workbuddy" target="_blank" rel="noreferrer" style={utilityLinkStyle} onClick={event => { event.stopPropagation() }}>{t('projectRepo')}</a>
            </span>
           <span style={descriptionStyle}>{t('intro')}</span>
         </span>
         <ChevronDownOutline14 open={open} />
       </button>
 
-      {open
+       <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 8, flexWrap: 'wrap', padding: '0 14px 10px' }}>
+         <a href="https://github.com/Faide-cyber/dsh-workbuddy" target="_blank" rel="noreferrer" style={utilityLinkStyle}>{t('projectRepo')}</a>
+         {updateState === undefined ? null : <span style={modelRateStyle}>{updateState}</span>}
+         {updateAvailable ? <button type="button" style={toolbarButtonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button> : null}
+         <button type="button" style={toolbarButtonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
+       </div>
+
+       {open
         ? (
           <div style={cardBodyStyle}>
             {loading && status === undefined ? <p style={bodyStyle}>{t('loading')}</p> : null}
@@ -839,13 +865,6 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                       >
                         {t('connect')}
                       </button>
-                           </span>
-                         </div>
-                         <div style={{ ...rowStyle, marginTop: 10 }}>
-                           <span style={modelRateStyle}>{updateState}</span>
-                           <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button>
-                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
                            </span>
                          </div>
                   <p style={bodyStyle}>{t('signedOutHint')}</p>
@@ -1066,13 +1085,6 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                               {t('signOutAll')}
                             </button>
                          </span>
-                         </div>
-                         <div style={{ ...rowStyle, marginTop: 10 }}>
-                           <span style={modelRateStyle}>{updateState}</span>
-                           <span style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onUpdate() }}>{updateState === t('updating') ? t('updating') : t('checkUpdate')}</button>
-                             <button type="button" style={buttonStyle} disabled={busy} onClick={() => { void onFactoryReset() }}>{resetConfirm ? t('factoryResetConfirm') : t('factoryReset')}</button>
-                           </span>
                          </div>
                          {displayExpiresAt === undefined
                           ? null

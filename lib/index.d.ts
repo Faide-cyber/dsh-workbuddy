@@ -277,6 +277,8 @@ type WorkBuddyControlAction = {
 } | {
   action: 'factoryReset';
 } | {
+  action: 'checkUpdate';
+} | {
   action: 'update';
 };
 //#endregion
