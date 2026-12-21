@@ -2,6 +2,39 @@
 
 All notable changes to this project are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## [1.0.28] - 2026-12-21
+
+### Added
+
+- 429 responses are now classified by the upstream business code instead of by language: `6004` daily model limit, `14003` model busy, `14012` period quota, `14018` credits exhausted. A daily limit with a known reset time is no longer retried.
+- Per-account, per-model limit records are stored beside the region's account file (`<ownPath>.limits.json`) and survive a restart. They are shown per account in Settings and in the composer quota popover without switching accounts, and removed on sign-out or account removal. No upstream per-model usage API exists, so a model that has never refused a request shows no usage.
+- A backup-account whitelist (off by default) and an automatic-switch toggle: on a daily limit, a busy model, a period quota or exhausted credits, the same request is retried on a whitelisted account that is still available for that model before any error reaches the caller. Every candidate is tried at most once; a stream that has already started is never replayed. A successful switch becomes the selected account and is reported in the composer popover, not in the conversation.
+- The composer credit pill became a thin progress bar. Its denominator is the account's highest observed spendable total of the local day (a check-in raises the bar back), its numerator the live spendable total; the popover shows “remaining X / total Y”. Settings offers three display modes: bar (default), percent, off.
+- A recorded limit with a reset time shows a countdown bar in the popover.
+- Exhausted credits (`14018`) clear when a readable balance comes back or the account is chosen by hand; a busy model (`14003`) defaults to a 30-second reset when the body omits `retry_after`.
+
+### Fixed
+
+- The model list no longer stays empty after an offline start. Accounts are re-read from disk instead of being cached as an empty list, and the card's 刷新 button re-reads both the catalogs and the credits.
+- Re-signing in to the same account now replaces the old tokens and clears the revoked-session marker and stale credit error, so a previous 401 no longer sticks.
+- Toggling “Backup account” now persists across a restart; the whitelist had been stored in memory only.
+
+### Changed
+
+- Limit facts come from real 429 response bodies; the per-account switch picker and limit rows replace the plain text settings link.
+- Tests: 29 files / 227 green; `tsc` on both projects and `tsdown` clean.
+
+## [1.0.27] - 2026-12-20
+
+### Fixed
+
+- Credit rows now sort by soonest expiry, then remaining balance for equal expiries, so imminent packs are no longer buried below distant full packs.
+- Declared compatibility with DSH 0.3.0-rc.4 and the rest of the 0.3.x line, with matching DSH peer ranges.
+
+### Changed
+
+- The React peer now covers both React 18 and React 19 runtimes.
+
 ## [1.0.26] - 2026-11-29
 
 ### Fixed
@@ -17,17 +50,6 @@ All notable changes to this project are documented here. The format follows [Kee
 - Credit rows sort by remaining credit descending, then sooner expiry, then no expiry.
 - New `src/client/checkin-notice.ts`: the browser half polls `/status` every five minutes and raises one notification per new check-in failure, deduplicated by timestamp in `localStorage`, permission requested only when a notice is about to fire. `/status` gained `checkinError: { message, at }` per account. A denied permission or a host without a channel falls back to the card.
 - Known limits unchanged: the notice reports an existing outcome and changes no check-in or claim behaviour; a revoked session can only be recovered by signing in again.
-
-## [1.0.27] - 2026-12-20
-
-### Fixed
-
-- Credit rows now sort by soonest expiry, then remaining balance for equal expiries, so imminent packs are no longer buried below distant full packs.
-- Declared compatibility with DSH 0.3.0-rc.4 and the rest of the 0.3.x line, with matching DSH peer ranges.
-
-### Changed
-
-- The React peer now covers both React 18 and React 19 runtimes.
 
 ## [1.0.25] - 2026-11-17
 

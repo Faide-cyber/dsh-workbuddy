@@ -17,7 +17,7 @@ import { readAccountsDocument } from '../src/import-accounts.ts'
 const cleanup: string[] = []
 
 afterEach(async () => {
-  for (const dir of cleanup.splice(0)) await rm(dir, { recursive: true, force: true })
+  for (const dir of cleanup.splice(0)) await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
 })
 
 /** Build a JWT with the given payload; the signature is never inspected. */
