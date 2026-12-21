@@ -62,10 +62,28 @@ export interface WorkBuddyWebCredits {
   accounts: readonly WorkBuddyWebCreditAccount[]
 }
 
+/**
+ * Why the upstream refused one model for one account.
+ *
+ * Only `daily_model` is worth routing around: the model itself is spent until
+ * the reset. `model_busy` clears in seconds, `cycle_quota` and
+ * `credits_exhausted` are about the account rather than the model, and
+ * `unknown` means the body carried no recognisable business code.
+ */
+export type WorkBuddyLimitKind =
+  | 'daily_model'
+  | 'model_busy'
+  | 'cycle_quota'
+  | 'credits_exhausted'
+  | 'unknown'
+
 export interface WorkBuddyLimitObservation {
-  kind: 'hard_credit' | 'soft_rate'
+  kind: WorkBuddyLimitKind
   observedAt: number
-  retryAt?: number
+  /** Epoch ms the limit lifts, when the upstream named one. */
+  resetAt?: number
+  /** Upstream business code, e.g. `6004`. */
+  code?: number
 }
 
 export interface WorkBuddyComposerQuota {
@@ -73,6 +91,12 @@ export interface WorkBuddyComposerQuota {
   credits?: WorkBuddyWebCredits
   unavailable?: boolean
   limit?: WorkBuddyLimitObservation
+}
+
+/** One account's recorded limits, for the read-only per-account view. */
+export interface WorkBuddyAccountLimits {
+  accountId: string
+  limits: readonly (WorkBuddyLimitObservation & { model: string })[]
 }
 
 /** Billing convenience facts for one model, rendered as card badges. */

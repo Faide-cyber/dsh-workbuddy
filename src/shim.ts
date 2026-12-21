@@ -23,6 +23,7 @@ import { Readable } from 'node:stream'
 import type { WorkBuddyCredentialStoreLike } from './auth.ts'
 import type { WorkBuddyCatalog } from './catalog.ts'
 import { hostIsLoopback, originIsLoopback } from './loopback.ts'
+import type { WorkBuddyLimitKind } from './status-paths.ts'
 import { isModelNotAllowed, prepareChatBody, separateTokenBoundaries, WorkBuddyUpstreamClient, type UpstreamErrorKind } from './upstream.ts'
 
 /** Minimal logger surface the plugin context already provides. */
@@ -59,7 +60,7 @@ export interface WorkBuddyShimOptions {
    */
   onModelUnavailable?: (id: string) => void
   onLimitObserved?: (credential: Awaited<ReturnType<WorkBuddyCredentialStoreLike['resolve']>>, model: string, limit: {
-    kind: 'hard_credit' | 'soft_rate'; observedAt: number; retryAt?: number
+    kind: WorkBuddyLimitKind; observedAt: number; resetAt?: number; code?: number
   }) => void
   logger?: ShimLogger
 }
@@ -262,13 +263,17 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
 
     if (!result.ok) {
       const model = modelOf(prepared)
-      if (model !== undefined && (result.kind === 'hard_credit' || result.kind === 'soft_rate')) {
+      if (model !== undefined && result.limit !== undefined) {
         const observedAt = Date.now()
         options.onLimitObserved?.(credential, model, {
-          kind: result.kind, observedAt,
-          ...result.retryAt === undefined ? {} : { retryAt: result.retryAt },
+          kind: result.limit.kind, observedAt,
+          ...result.limit.code === undefined ? {} : { code: result.limit.code },
+          ...result.retryAt === undefined ? {} : { resetAt: result.retryAt },
         })
-        if (result.kind === 'soft_rate' && result.retryAt !== undefined) {
+        // A reset far away must reach the host as a retry delay: dsh-llm-retry
+        // stops retrying once the provider's delay exceeds its own maximum, so
+        // forwarding it is what turns "resets tomorrow" into "do not retry".
+        if (result.retryAt !== undefined && result.retryAt > observedAt) {
           res.setHeader('Retry-After', String(Math.max(0, Math.ceil((result.retryAt - observedAt) / 1000))))
         }
       }

@@ -143,7 +143,91 @@ export interface WorkBuddyRefreshOutcome {
 /** Chat answer: either a live SSE response or a classified failure. */
 export type WorkBuddyChatResult =
   | { ok: true; response: Response }
-  | { ok: false; status: number; kind: UpstreamErrorKind; message: string; retryAt?: number }
+  | { ok: false; status: number; kind: UpstreamErrorKind; message: string; retryAt?: number; limit?: WorkBuddyLimitFacts }
+
+/**
+ * What one upstream refusal actually said, beyond its HTTP status.
+ *
+ * `daily_model` is the only kind a user may want to route around: the model
+ * itself is spent until `resetAt`. The others are either too short to matter
+ * (`model_busy`), about the account rather than the model (`cycle_quota`,
+ * `credits_exhausted`), or unexplained (`unknown`).
+ */
+export interface WorkBuddyLimitFacts {
+  kind: 'daily_model' | 'model_busy' | 'cycle_quota' | 'credits_exhausted' | 'unknown'
+  /** Upstream business code, e.g. `6004`; absent when the body carried none. */
+  code?: number
+  /** Epoch ms the limit lifts, when the upstream named one. */
+  resetAt?: number
+}
+
+const RESET_AT_PATTERN = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC([+-]\d{1,2})/u
+const CYCLE_END_PATTERN = /(\d{4}-\d{2}-\d{2})/u
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
+function epochMs(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? Math.round(value * 1000) : undefined
+}
+
+/** `2026-12-09 11:19:29 UTC+8` → epoch ms; the offset is part of the match. */
+function parseProseReset(match: RegExpExecArray | null): number | undefined {
+  if (match === null) return undefined
+  const hours = Number(match[2])
+  const stamp = match[1]!.replace(' ', 'T')
+  const offset = `${hours >= 0 ? '+' : '-'}${String(Math.abs(hours)).padStart(2, '0')}:00`
+  const parsed = Date.parse(`${stamp}${offset}`)
+  return Number.isFinite(parsed) ? parsed : undefined
+}
+
+/**
+ * Read the refusal the upstream sent.
+ *
+ * The upstream business code is the only reliable signal: the same body text
+ * arrives in both languages on both regions, so matching on words or on the
+ * provider's region would misclassify. `resetAt` is preferred over the prose
+ * because the prose is truncated to 400 characters before it reaches here.
+ */
+export function readLimitFacts(body: string): WorkBuddyLimitFacts | undefined {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(body)
+  } catch {
+    return undefined
+  }
+  const root = asRecord(parsed)
+  if (root === undefined) return undefined
+  const envelope = asRecord(root['error'])?.['data']
+  const data = asRecord(envelope) ?? root
+  const code = typeof data['code'] === 'number' ? data['code'] : undefined
+  if (code === undefined) return undefined
+  const message = typeof data['msg'] === 'string' ? data['msg'] : ''
+  const extra = asRecord(data['extra'])
+
+  if (code === 6004) {
+    const stated = epochMs(data['resetAt']) ?? epochMs(extra?.['resetAt'])
+    const prose = RESET_AT_PATTERN.exec(message)
+    const resetAt = stated ?? parseProseReset(prose)
+    return { kind: 'daily_model', code, ...resetAt === undefined ? {} : { resetAt } }
+  }
+  if (code === 14003) {
+    const policy = asRecord(data['retry_policy'])
+    const seconds = typeof policy?.['retry_after'] === 'number' ? policy['retry_after'] : undefined
+    return { kind: 'model_busy', code, ...seconds === undefined ? {} : { resetAt: Date.now() + seconds * 1000 } }
+  }
+  if (code === 14012) {
+    const quota = asRecord(data['quotaExceed'])
+    const cycleEnd = typeof quota?.['cycleEnd'] === 'string' ? quota['cycleEnd'] : CYCLE_END_PATTERN.exec(message)?.[1]
+    const parsedEnd = cycleEnd === undefined ? Number.NaN : Date.parse(`${cycleEnd}T00:00:00+08:00`)
+    return { kind: 'cycle_quota', code, ...Number.isFinite(parsedEnd) ? { resetAt: parsedEnd } : {} }
+  }
+  if (code === 14018) return { kind: 'credits_exhausted', code }
+  return { kind: 'unknown', code }
+}
 
 function retryAfterAt(value: string | null, now: number): number | undefined {
   if (value === null) return undefined
@@ -848,17 +932,27 @@ export class WorkBuddyUpstreamClient {
       return { ok: false, status: 0, kind: 'server', message: `transport error: ${String(error)}` }
     }
     if (response.ok) return { ok: true, response }
-    const text = (await response.text()).slice(0, ERROR_BODY_LIMIT)
+    // The facts are read from the whole body: `displayTips` alone can push a
+    // refusal past the message limit, and a truncated document parses to nothing.
+    const whole = await response.text()
+    const text = whole.slice(0, ERROR_BODY_LIMIT)
+    const limit = readLimitFacts(whole)
     const kind = isSessionRevoked(response.status, response.headers.get('www-authenticate'), text)
       ? 'session_dead' as const
-      : classifyUpstreamError(response.status, text)
-    const retryAt = response.status === 429 ? retryAfterAt(response.headers.get('retry-after'), Date.now()) : undefined
+      : limit?.kind === 'credits_exhausted' || limit?.kind === 'cycle_quota'
+        ? 'hard_credit' as const
+        : classifyUpstreamError(response.status, text)
+    // The body is the only place the upstream names a reset time; the header is
+    // a fallback for a deployment that sends one instead.
+    const retryAt = limit?.resetAt
+      ?? (response.status === 429 ? retryAfterAt(response.headers.get('retry-after'), Date.now()) : undefined)
     return {
       ok: false,
       status: response.status,
       kind,
       message: kind === 'session_dead' ? SESSION_EXPIRED_MESSAGE : text,
       ...retryAt === undefined ? {} : { retryAt },
+      ...limit === undefined ? {} : { limit },
     }
   }
 

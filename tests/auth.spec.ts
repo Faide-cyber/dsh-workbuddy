@@ -212,7 +212,7 @@ describe('WorkBuddyAccountStore', () => {
     await oldRefresh
     expect(store.creditSnapshot(account!.id)?.credits?.total).toBe(42)
     const newest = await store.resolve()
-    const limit = { kind: 'soft_rate' as const, observedAt: Date.now() }
+    const limit = { kind: 'daily_model' as const, observedAt: Date.now() }
     store.observeLimit(credential, 'model', limit)
     expect(await store.composerQuota('model')).not.toHaveProperty('limit')
     store.observeLimit(newest, 'model', limit)
@@ -220,8 +220,8 @@ describe('WorkBuddyAccountStore', () => {
     expect(await store.composerQuota('other')).not.toHaveProperty('limit')
     const second = await store.importCredential({ ...credential, uid: 'second', accessToken: 'second' })
     expect(await store.composerQuota('model')).not.toHaveProperty('limit')
-    store.observeLimit(second, 'model', { ...limit, kind: 'hard_credit' })
-    expect(await store.composerQuota('model')).toMatchObject({ limit: { kind: 'hard_credit' } })
+    store.observeLimit(second, 'model', { ...limit, kind: 'credits_exhausted' })
+    expect(await store.composerQuota('model')).toMatchObject({ limit: { kind: 'credits_exhausted' } })
     await store.select(account!.id)
     expect(await store.composerQuota('model')).toMatchObject({ limit })
   })
