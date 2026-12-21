@@ -62,6 +62,19 @@ export interface WorkBuddyWebCredits {
   accounts: readonly WorkBuddyWebCreditAccount[]
 }
 
+export interface WorkBuddyLimitObservation {
+  kind: 'hard_credit' | 'soft_rate'
+  observedAt: number
+  retryAt?: number
+}
+
+export interface WorkBuddyComposerQuota {
+  accountId?: string
+  credits?: WorkBuddyWebCredits
+  unavailable?: boolean
+  limit?: WorkBuddyLimitObservation
+}
+
 /** Billing convenience facts for one model, rendered as card badges. */
 export interface WorkBuddyWebModelBadge {
   id: string

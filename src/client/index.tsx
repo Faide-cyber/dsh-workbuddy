@@ -9,9 +9,13 @@ import { WorkBuddyPluginCard } from './WorkBuddyPluginCard.tsx'
 import type { WorkBuddyPluginCardInjected } from './WorkBuddyPluginCard.tsx'
 import { startCheckinNotifier } from './checkin-notice.ts'
 import { en, zh } from './locales.ts'
+import { ComposerQuota, type ModelDirectory } from './ComposerQuota.tsx'
 
 /** Minimal public shape; the client services are injected by DSH at runtime. */
 interface ClientContext {
+  get?(name: 'modelDirectories'): { directoryFor(id: string): { store: ModelDirectory } } | undefined
+  get?(name: 'pluginNavigation'): { openBundle?(name: string): void } | undefined
+  inject?(names: string[], callback: (ctx: ClientContext) => void): void
   effect(effect: () => void | (() => void), name?: string): void
   locale: {
     register(namespace: string, copy: unknown): void
@@ -66,6 +70,18 @@ export function apply(ctx: ClientContext): void {
       locale: namespace,
       inject: (): WorkBuddyPluginCardInjected => ({ t }),
     }, WorkBuddyPluginCard))
+    ctx.inject?.(['modelDirectories'], scope => {
+      const directories = scope.get?.('modelDirectories')
+      if (directories === undefined) return
+      scope.slots.inject('conversation.input.right', () => scope.slots.register({
+        name: 'conversation.input.right', id: 'workbuddy-quota', order: 15, locale: namespace,
+        inject: (sessionId: string) => {
+          const navigation = scope.get?.('pluginNavigation')
+          return { directory: directories.directoryFor(sessionId).store, t,
+            ...navigation?.openBundle === undefined ? {} : { openSettings: () => navigation.openBundle?.('dsh-workbuddy') } }
+        },
+      }, ComposerQuota))
+    })
     // Outside Settings too: an automated check-in can fail while no card is
     // mounted, and the point of the notice is to reach the user anyway. It is
     // its own effect so a broken watcher cannot take the card down with it.

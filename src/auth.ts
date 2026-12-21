@@ -29,7 +29,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyCredits, WorkBuddyRefreshOutcome, WorkBuddyRegion } from './upstream.ts'
 import { SESSION_EXPIRED_MESSAGE } from './display.ts'
-import type { WorkBuddyAccountEdition } from './status-paths.ts'
+import type { WorkBuddyAccountEdition, WorkBuddyComposerQuota, WorkBuddyLimitObservation } from './status-paths.ts'
 
 export type { WorkBuddyAccountEdition } from './status-paths.ts'
 
@@ -782,6 +782,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private inflight = new Map<string, Promise<WorkBuddyCredential>>()
   private creditSnapshots = new Map<string, WorkBuddyCreditSnapshot>()
   private creditInflight = new Map<string, Promise<void>>()
+  private modelLimits = new Map<string, Map<string, WorkBuddyLimitObservation>>()
   /**
    * Accounts whose Keycloak session the upstream revoked.
    *
@@ -1120,7 +1121,33 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     return this.creditSnapshots.get(accountId)
   }
 
+  observeLimit(credential: WorkBuddyCredential, model: string, limit: WorkBuddyLimitObservation): void {
+    const account = this.records?.find(record => record.credential.accessToken === credential.accessToken)
+    if (account === undefined) return
+    const limits = this.modelLimits.get(account.id) ?? new Map<string, WorkBuddyLimitObservation>()
+    limits.delete(model)
+    // ponytail: keep only the latest 64 models per account; no persisted history.
+    if (limits.size >= 64) limits.delete(limits.keys().next().value!)
+    limits.set(model, limit)
+    this.modelLimits.set(account.id, limits)
+  }
+
+  async composerQuota(model: string): Promise<WorkBuddyComposerQuota> {
+    await this.readAccounts()
+    const accountId = this.selectedId()
+    if (accountId === undefined) return {}
+    const snapshot = this.creditSnapshot(accountId)
+    const limit = this.modelLimits.get(accountId)?.get(model)
+    return {
+      accountId,
+      ...snapshot?.credits === undefined ? {} : { credits: snapshot.credits },
+      ...snapshot?.error === undefined ? {} : { unavailable: true },
+      ...limit === undefined ? {} : { limit },
+    }
+  }
+
   private invalidateAccountCredits(accountId: string): void {
+    this.modelLimits.delete(accountId)
     this.creditInflight.delete(accountId)
     this.creditSnapshots.delete(accountId)
     this.clearSessionDead(accountId)
@@ -1158,12 +1185,12 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     const id = accountId ?? accountIdFor(this.region, next)
     const existing = records.find(record => record.id === id)
     if (existing === undefined) records.push({ id, credential: next, checkinEnabled: false })
-    else existing.credential = mergeAccountEdition(existing.credential, next)
+    else existing.credential = next.edition === undefined ? mergeAccountEdition(next, existing.credential) : next
     this.selectedAccountId = id
     await this.persist()
     // Signing in again is the fix for a revoked session, so the marker goes.
     this.invalidateAccountCredits(id)
-    return next
+    return existing?.credential ?? next
   }
 
   /**
@@ -1236,12 +1263,17 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     this.records = kept
     this.selectedAccountId = kept[0]?.id
     await this.persist()
+    this.invalidateAccountCredits(accountId)
   }
 
   /** Existing logout semantics: remove all plugin-owned credentials, never desktop auth. */
   async logout(): Promise<void> {
     this.records = []
     this.selectedAccountId = undefined
+    this.modelLimits.clear()
+    this.creditInflight.clear()
+    this.creditSnapshots.clear()
+    this.clearSessionDead()
     await rm(this.accountOwnPath, { force: true })
     await rm(this.accountsPath, { force: true })
     await rm(`${this.accountOwnPath}.lock`, { force: true })

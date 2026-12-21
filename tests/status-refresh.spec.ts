@@ -34,7 +34,7 @@ afterEach(async () => {
  * back the cached figure — the button looked like a no-op for up to 15 minutes.
  * `?refresh=1` is now the difference between the two callers.
  */
-async function mountStatusRoute(): Promise<{ url: string; reads: () => number; catalogCalls: string[] }> {
+async function mountStatusRoute() {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-ai-status-'))
   cleanup.push(dir)
   const store = new WorkBuddyAccountStore({
@@ -52,9 +52,11 @@ async function mountStatusRoute(): Promise<{ url: string; reads: () => number; c
   })
 
   let reads = 0
+  let online = true
   const client = {
     fetchCredits: async (): Promise<WorkBuddyCredits> => {
       reads += 1
+      if (!online) throw new Error('offline')
       return { total: reads * 1000, accounts: [] }
     },
     // Absent behaviour would be fine, but the region option type requires the hook.
@@ -84,7 +86,7 @@ async function mountStatusRoute(): Promise<{ url: string; reads: () => number; c
   await new Promise<void>(resolve => { server!.listen(0, '127.0.0.1', resolve) })
   const address = server.address()
   if (address === null || typeof address === 'string') throw new Error('no port')
-  return { url: `http://127.0.0.1:${address.port}/plugins/dsh-workbuddy/status`, reads: () => reads, catalogCalls }
+  return { url: `http://127.0.0.1:${address.port}/plugins/dsh-workbuddy/status`, reads: () => reads, catalogCalls, setOnline: (value: boolean) => { online = value } }
 }
 
 function creditsOf(document: unknown): number | undefined {
@@ -93,6 +95,19 @@ function creditsOf(document: unknown): number | undefined {
 }
 
 describe('status route credit freshness', () => {
+  it('recovers from an offline credit read on manual refresh without re-login', async () => {
+    const { url, reads, catalogCalls, setOnline } = await mountStatusRoute()
+    setOnline(false)
+    expect(creditsOf(await (await fetch(url)).json())).toBeUndefined()
+    const quotaUrl = `${url}?quota=cn&model=m1`
+    expect(await (await fetch(quotaUrl)).json()).toMatchObject({ unavailable: true })
+    expect(reads()).toBe(1)
+    setOnline(true)
+    expect(creditsOf(await (await fetch(`${url}?refresh=1`)).json())).toBe(2000)
+    expect(catalogCalls).toEqual(['manual'])
+    expect(await (await fetch(quotaUrl)).json()).toMatchObject({ credits: { total: 2000 } })
+    expect(reads()).toBe(2)
+  })
   it('serves the poll from cache but re-reads when the card asks to refresh', async () => {
     const { url, reads } = await mountStatusRoute()
 

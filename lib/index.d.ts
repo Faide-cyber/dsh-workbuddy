@@ -58,6 +58,17 @@ interface WorkBuddyWebCredits {
   total: number;
   accounts: readonly WorkBuddyWebCreditAccount[];
 }
+interface WorkBuddyLimitObservation {
+  kind: 'hard_credit' | 'soft_rate';
+  observedAt: number;
+  retryAt?: number;
+}
+interface WorkBuddyComposerQuota {
+  accountId?: string;
+  credits?: WorkBuddyWebCredits;
+  unavailable?: boolean;
+  limit?: WorkBuddyLimitObservation;
+}
 /** Billing convenience facts for one model, rendered as card badges. */
 interface WorkBuddyWebModelBadge {
   id: string;
@@ -480,6 +491,7 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private inflight;
   private creditSnapshots;
   private creditInflight;
+  private modelLimits;
   /**
    * Accounts whose Keycloak session the upstream revoked.
    *
@@ -522,6 +534,9 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     force?: boolean;
   }): Promise<ReadonlyMap<string, WorkBuddyCreditSnapshot>>;
   creditSnapshot(accountId: string): WorkBuddyCreditSnapshot | undefined;
+  observeLimit(credential: WorkBuddyCredential, model: string, limit: WorkBuddyLimitObservation): void;
+  composerQuota(model: string): Promise<WorkBuddyComposerQuota>;
+  private invalidateAccountCredits;
   /** The reason this account's session was revoked, or undefined while it lives. */
   sessionDeadReason(accountId: string): string | undefined;
   /** Record a revoked session so background reads stop asking for it. */
@@ -710,6 +725,7 @@ type WorkBuddyChatResult = {
   status: number;
   kind: UpstreamErrorKind;
   message: string;
+  retryAt?: number;
 };
 declare function normalizeCredits(credits: string | undefined): string | undefined;
 /**
@@ -1145,6 +1161,11 @@ interface WorkBuddyShimOptions {
    * its model list and the picker stops offering a model this account cannot use.
    */
   onModelUnavailable?: (id: string) => void;
+  onLimitObserved?: (credential: Awaited<ReturnType<WorkBuddyCredentialStoreLike['resolve']>>, model: string, limit: {
+    kind: 'hard_credit' | 'soft_rate';
+    observedAt: number;
+    retryAt?: number;
+  }) => void;
   logger?: ShimLogger;
 }
 /**

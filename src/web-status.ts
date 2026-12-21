@@ -295,8 +295,19 @@ export function workBuddyAiStatusHandler(
     // credit, so what the document says is what the upstream said just now. The
     // catalog read goes first because a credit figure is only meaningful beside the
     // prices it was billed at.
-    const forceCredits = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams.get('refresh') === '1'
+    const params = new URL(req.url ?? '/', 'http://127.0.0.1').searchParams
+    const forceCredits = params.get('refresh') === '1'
     try {
+      const region = params.get('quota')
+      if (region !== null) {
+        const model = params.get('model')
+        if ((region !== 'cn' && region !== 'global') || model === null || model.length === 0 || model.length > 512) {
+          json(res, 400, { error: 'invalid quota request' })
+          return
+        }
+        json(res, 200, await deps.regions?.[region]?.store.composerQuota(model) ?? {})
+        return
+      }
       if (forceCredits && deps.catalogRefresh !== undefined) {
         await deps.catalogRefresh('manual')
       }

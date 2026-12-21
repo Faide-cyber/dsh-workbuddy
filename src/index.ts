@@ -282,8 +282,8 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** This process's share of the refresh jitter; drawn once so every region agrees. */
   const catalogJitterMs = drawCatalogJitter()
-  const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels() })
-  const cnShim = createWorkBuddyShim({ store: cnStore, client, catalog: cnCatalog, logger: ctx.logger, onModelUnavailable: () => refreshModels() })
+  const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: store.observeLimit.bind(store) })
+  const cnShim = createWorkBuddyShim({ store: cnStore, client, catalog: cnCatalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: cnStore.observeLimit.bind(cnStore) })
   /**
    * Apply a card-driven config edit: in memory first, so the switch moves, then
    * to the file. A write failure propagates — the card renders it, and a silent
@@ -951,15 +951,7 @@ export function apply(ctx: Context, config: Config): void {
     void refreshCredits()
     void runAutoCheckin()
     void refreshCheckinStates()
-    // Catalog freshness rides this tick instead of a timer of its own: one place
-    // that decides "is it due", one place to reason about when we next touch the
-    // upstream. `catalogRefreshDue` reads the newest arrival from either region, so
-    // a manual refresh and the snapshot restored at boot both count.
-    const newest = [catalog.fetchedAtMs(), cnCatalog.fetchedAtMs()]
-      .filter((value): value is number => value !== undefined)
-    if (newest.length === 0 || newest.some(fetchedAt => catalogRefreshDue(fetchedAt, Date.now(), catalogJitterMs))) {
-      void refreshCatalogNow('timer')
-    }
+    void refreshCatalogNow('timer')
   }, 300_000)
   void refreshCredits()
   void refreshCheckinStates()
@@ -1074,6 +1066,8 @@ export function apply(ctx: Context, config: Config): void {
           ['cn', cnStore, cnCatalog],
         ] as const) {
           try {
+            // One warm region must not mask a region whose boot fetch failed.
+            if (reason === 'timer' && !catalogRefreshDue(targetCatalog.fetchedAtMs(), Date.now(), catalogJitterMs)) continue
             const credential = await targetStore.current()
             if (credential === undefined || stopped) continue
             const models = await client.fetchModels(credential)
@@ -1095,8 +1089,10 @@ export function apply(ctx: Context, config: Config): void {
         }
         if (!changed) return
         pruneDisabledModels()
+        await syncProviderRows()
         refreshModels()
-        await refreshCredits(true)
+        // The status route already forces credits after a manual catalog refresh.
+        if (reason !== 'manual') await refreshCredits(true)
       }
       void refreshCatalogNow('boot')
     })

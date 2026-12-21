@@ -6,6 +6,15 @@
 
 export const en = {
   nav: 'WorkBuddy',
+  quotaUnavailable: 'Credits unavailable',
+  quotaLoading: 'Reading credits…',
+  quotaUnlimited: 'Unlimited credits',
+  quotaRemaining: '{credits} credits left',
+  quotaExhausted: 'Credits exhausted at {time}',
+  quotaRateLimited: 'Model returned HTTP 429 at {time}',
+  quotaRetryUnknown: 'Retry time unknown',
+  quotaRetryAt: 'Suggested retry: {time}',
+  quotaSettings: 'WorkBuddy settings',
   title: 'DSH WorkBuddy',
   intro: 'Use WorkBuddy (domestic or international) models in DSH — sign in through the website; free models by default.',
   expand: 'Expand',
@@ -166,6 +175,15 @@ export type WorkBuddySettingsKey = keyof typeof en
 
 export const zh: Record<WorkBuddySettingsKey, string> = {
   nav: 'WorkBuddy',
+  quotaUnavailable: '额度暂不可用',
+  quotaLoading: '正在读取额度…',
+  quotaUnlimited: '积分不限额',
+  quotaRemaining: '剩余 {credits} 积分',
+  quotaExhausted: '{time} 积分耗尽',
+  quotaRateLimited: '该模型于 {time} 返回 429',
+  quotaRetryUnknown: '恢复时间未知',
+  quotaRetryAt: '建议 {time} 后重试',
+  quotaSettings: 'WorkBuddy 设置',
   title: 'DSH WorkBuddy',
   intro: '在 DSH 中使用 WorkBuddy（国内版/国际版）模型，通过网站登录，默认只列出免费模型。',
   expand: '展开',

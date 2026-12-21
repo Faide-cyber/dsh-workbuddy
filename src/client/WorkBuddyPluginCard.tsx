@@ -650,6 +650,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
     setBusy(true)
     try {
       const result = await postControl(controlKey, body)
+      if (result.ok) window.dispatchEvent(new Event('dsh-workbuddy:accounts-changed'))
       if (!result.ok) {
         setError(result.error ?? t('requestFailed'))
         // A rejected write can still have taken effect in memory (that is what
@@ -784,6 +785,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
         }
         if (result.pending === true) return
         endLogin()
+        window.dispatchEvent(new Event('dsh-workbuddy:accounts-changed'))
         await load()
       })()
     }, LOGIN_POLL_INTERVAL_MS)
