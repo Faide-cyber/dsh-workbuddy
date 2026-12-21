@@ -1,12 +1,5 @@
 import { expect, it } from 'vitest'
-import { openSettingsSection, type SettingsNavigationClock } from '../src/client/settings-navigation.ts'
-
-interface FakeElement {
-  textContent: string | null
-  click(): void
-  getAttribute(name: string): string | null
-  querySelectorAll(selector: string): FakeElement[]
-}
+import { openSettingsSection, type SettingsNavigationClock, type SettingsNavigationLookups } from '../src/client/settings-navigation.ts'
 
 /** An interval clock the test drives by hand; a job keeps running until cancelled. */
 function fakeClock(): SettingsNavigationClock & { tick(): void; pending(): number } {
@@ -20,36 +13,31 @@ function fakeClock(): SettingsNavigationClock & { tick(): void; pending(): numbe
   }
 }
 
-function fakeElement(name: string, clicks: string[], attributes: Record<string, string> = {}, rows: FakeElement[] = []): FakeElement {
+function target(label: string, clicks: string[], onClick?: () => void) {
   return {
-    textContent: attributes['text'] ?? null,
-    click: () => { clicks.push(name) },
-    getAttribute: key => attributes[key] ?? null,
-    querySelectorAll: () => rows,
+    label,
+    click: () => { clicks.push(label); onClick?.() },
   }
 }
 
 it('reports failure when the sidebar has no Settings trigger', () => {
-  expect(openSettingsSection({ document: { querySelector: () => null }, navLabel: 'WorkBuddy', clock: fakeClock() })).toBe(false)
+  const lookups: SettingsNavigationLookups = { trigger: () => undefined, menuEntry: () => undefined, panelRows: () => [] }
+  expect(openSettingsSection({ lookups, navLabel: 'WorkBuddy', clock: fakeClock() })).toBe(false)
 })
 
 it('picks the WorkBuddy row once the panel is mounted', () => {
   const clicks: string[] = []
   const clock = fakeClock()
-  const state = { mounted: false }
-  const row = fakeElement('row', clicks, { text: 'WorkBuddy' })
-  const panel = fakeElement('panel', clicks, {}, [fakeElement('other', clicks, { text: '模型' }), row])
-  const trigger = fakeElement('trigger', clicks, { 'aria-expanded': 'true' })
-  trigger.click = () => { clicks.push('trigger'); state.mounted = true }
-  const document = {
-    querySelector: (selector: string) => selector === '[data-slot="sidebar.settings"] button' ? trigger
-      : selector === '[data-shortcut-modal="settings"]' ? (state.mounted ? panel : null)
-        : null,
+  let mounted = false
+  const lookups: SettingsNavigationLookups = {
+    trigger: () => ({ ...target('trigger', clicks, () => { mounted = true }), expanded: true }),
+    menuEntry: () => undefined,
+    panelRows: () => (mounted ? [target('模型', clicks), target('WorkBuddy', clicks)] : []),
   }
 
-  expect(openSettingsSection({ document, navLabel: 'WorkBuddy', clock })).toBe(true)
+  expect(openSettingsSection({ lookups, navLabel: 'WorkBuddy', clock })).toBe(true)
   clock.tick()
-  expect(clicks).toEqual(['trigger', 'row'])
+  expect(clicks).toEqual(['trigger', 'WorkBuddy'])
   expect(clock.pending()).toBe(0)
 })
 
@@ -57,36 +45,30 @@ it('walks through the account menu before the panel', () => {
   const clicks: string[] = []
   const clock = fakeClock()
   const state = { menu: false, panel: false }
-  const row = fakeElement('row', clicks, { text: 'WorkBuddy' })
-  const panel = fakeElement('panel', clicks, {}, [row])
-  const entry = fakeElement('menu-entry', clicks)
-  entry.click = () => { clicks.push('menu-entry'); state.panel = true }
-  const trigger = fakeElement('trigger', clicks, { 'aria-expanded': 'true' })
-  trigger.click = () => { clicks.push('trigger'); state.menu = true }
-  const document = {
-    querySelector: (selector: string) => {
-      if (selector === '[data-slot="sidebar.settings"] button') return trigger
-      if (selector === '[data-shortcut-modal="settings"]') return state.panel ? panel : null
-      if (selector.startsWith('[role="menu"]')) return state.menu ? entry : null
-      return null
-    },
+  const lookups: SettingsNavigationLookups = {
+    trigger: () => ({ ...target('trigger', clicks, () => { state.menu = true }), expanded: true }),
+    menuEntry: () => (state.menu ? target('menu-entry', clicks, () => { state.panel = true }) : undefined),
+    panelRows: () => (state.panel ? [target('WorkBuddy', clicks)] : []),
   }
 
-  openSettingsSection({ document, navLabel: 'WorkBuddy', clock })
+  openSettingsSection({ lookups, navLabel: 'WorkBuddy', clock })
   clock.tick()
   expect(clicks).toEqual(['trigger', 'menu-entry'])
   clock.tick()
-  expect(clicks).toEqual(['trigger', 'menu-entry', 'row'])
+  expect(clicks).toEqual(['trigger', 'menu-entry', 'WorkBuddy'])
   expect(clock.pending()).toBe(0)
 })
 
 it('stops retrying when the panel never appears', () => {
   const clicks: string[] = []
   const clock = fakeClock()
-  const trigger = fakeElement('trigger', clicks, { 'aria-expanded': 'false' })
-  const document = { querySelector: (selector: string) => selector === '[data-slot="sidebar.settings"] button' ? trigger : null }
+  const lookups: SettingsNavigationLookups = {
+    trigger: () => ({ ...target('trigger', clicks), expanded: false }),
+    menuEntry: () => undefined,
+    panelRows: () => [],
+  }
 
-  openSettingsSection({ document, navLabel: 'WorkBuddy', clock, attempts: 3 })
+  openSettingsSection({ lookups, navLabel: 'WorkBuddy', clock, attempts: 3 })
   for (let round = 0; round < 5; round += 1) clock.tick()
   expect(clicks).toEqual(['trigger'])
   expect(clock.pending()).toBe(0)
