@@ -310,6 +310,16 @@ export function apply(ctx: Context, config: Config): void {
       await target.select(to)
       autoSwitch.last = { region, model, from, to, at: Date.now() }
       ctx.logger.info(`dsh-workbuddy: switched ${region} account after ${model} hit its daily limit`)
+      // The new account may see a different catalog; re-read it when possible so
+      // the picker matches what the next request will actually use.
+      try {
+        const credential = await target.resolve()
+        catalogFor(region).setUpstream(await client.fetchModels(credential))
+      } catch {
+        // A failed catalog read keeps the previous rows; selection still moved.
+      }
+      refreshModels()
+      void refreshCredits()
     })().catch(error => { ctx.logger.warn('dsh-workbuddy: automatic account switch failed', error) })
   }
   const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: observeLimit('global') })
