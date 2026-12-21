@@ -59,3 +59,34 @@ it('hands over only to a whitelisted account that is not itself out', async () =
   expect(await store.findBackupFor('m1', 10_000)).toBeUndefined()
   expect(await store.isLimited(one!, 'm1', 10_000)).toBe(false)
 })
+
+it('treats busy models and exhausted credits as switchable, and skips an account out of credits', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-switch-'))
+  cleanup.push(dir)
+  const store = await storeIn(dir)
+  const first = await store.importCredential(credential('a', 'token-a'))
+  const second = await store.importCredential(credential('b', 'token-b'))
+  const third = await store.importCredential(credential('c', 'token-c'))
+  const fourth = await store.importCredential(credential('d', 'token-d'))
+  const [a, b, c, d] = (await store.accounts()).map(account => account.id)
+  await store.select(a!)
+  for (const id of [b!, c!, d!]) await store.setBackup(id, true)
+
+  // First whitelisted account wins while it is healthy.
+  expect(await store.findBackupFor('m1', 1_000, 'model_busy')).toBe(b)
+
+  // A busy b is skipped; c is next.
+  store.observeLimit(second, 'm1', { kind: 'model_busy', observedAt: 1, resetAt: 30_000 })
+  expect(await store.findBackupFor('m1', 1_000, 'model_busy')).toBe(c)
+
+  // Once c is busy too, d takes over.
+  store.observeLimit(third, 'm1', { kind: 'model_busy', observedAt: 1, resetAt: 40_000 })
+  expect(await store.findBackupFor('m1', 1_000, 'model_busy')).toBe(d)
+
+  // Credits are account-wide: d ran out on a different model, so it is skipped.
+  store.observeLimit(fourth, 'm9', { kind: 'credits_exhausted', observedAt: 1 })
+  expect(await store.findBackupFor('m1', 1_000, 'credits_exhausted')).toBeUndefined()
+
+  // After b's busy window passes it is available again.
+  expect(await store.findBackupFor('m1', 35_000, 'model_busy')).toBe(b)
+})

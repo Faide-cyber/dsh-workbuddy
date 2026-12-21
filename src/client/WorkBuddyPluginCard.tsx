@@ -1141,6 +1141,8 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                         </div>
                                       : null}
                                     {account.credits === undefined ? null : <span style={modelRateStyle}>{t('creditsTotal', { total: formatCount(account.credits.total) })}</span>}
+                                    {/* Without a check-in row there is no other home for this switch. */}
+                                    {cardRegion === 'cn' && account.edition !== 'education' ? null : (
                                     <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
                                       <Switch
                                         checked={account.backup === true}
@@ -1150,6 +1152,7 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                       />
                                       <span>{t('quotaBackupAccount')}</span>
                                     </label>
+                                    )}
                                     {(account.limits?.length ?? 0) === 0
                                       ? null
                                       : (
@@ -1228,14 +1231,17 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                              <span>{t('checkinSelected')}</span>
                                              <Switch checked={autoCheckinEnabled && account.checkinEnabled === true} label={t('checkinSelected')} {...autoCheckinEnabled ? {} : { title: t('checkinNeedsScript') }} disabled={busy || controlKey === undefined || !autoCheckinEnabled} onChange={enabled => { void runControl({ action: 'setCheckinEnabled', accountId: account.id, enabled }) }} />
                                            </label>
+                                           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                                             <span>{t('quotaBackupAccount')}</span>
+                                             <Switch checked={account.backup === true} label={t('quotaBackupAccount')} disabled={busy || controlKey === undefined} onChange={enabled => { void runControl({ action: 'setAccountBackup', region: cardRegion, accountId: account.id, backup: enabled }) }} />
+                                           </label>
                                          </span>
                                        </div>
                                      : null}
                                  </div>
                                ))}
 
-                             <div style={rowStyle}>
-                               
+                             <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                                <button type="button" style={buttonStyle} disabled={busy || controlKey === undefined} onClick={() => { void onConnect(cardRegion) }}>{t('addAccount')}</button>
                                {/* Import sits beside the sign-in button: both add an
                                    account, and the file path covers a sign-in that

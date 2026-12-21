@@ -17,7 +17,7 @@ import type { WorkBuddyCatalog } from './catalog.ts'
 import { requestIsTrusted } from './loopback.ts'
 import type { CheckinFailure } from './display.ts'
 import { WORKBUDDY_STATUS_PATH } from './status-paths.ts'
-import type { WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebProbeSection, WorkBuddyWebRegion, WorkBuddyWebStatus } from './status-paths.ts'
+import type { WorkBuddyLimitKind, WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebProbeSection, WorkBuddyWebRegion, WorkBuddyWebStatus } from './status-paths.ts'
 
 export { WORKBUDDY_STATUS_PATH } from './status-paths.ts'
 export type { WorkBuddyWebStatus } from './status-paths.ts'

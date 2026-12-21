@@ -39,7 +39,7 @@ import { createControlKey, registerWorkBuddyControlRoute } from './control-route
 import { readAccountsDocument } from './import-accounts.ts'
 import { WorkBuddyOAuthLogin } from './oauth.ts'
 import type { WorkBuddyModelInfo } from './catalog.ts'
-import type { WorkBuddyWebProbeSection } from './status-paths.ts'
+import type { WorkBuddyLimitKind, WorkBuddyLimitObservation, WorkBuddyWebProbeSection } from './status-paths.ts'
 import { clearHostHeartbeat, writeHostHeartbeat } from './host-heartbeat.ts'
 import { readWorkBuddySettings, sanitizeSavedConfig, workBuddySettingsPath, writeWorkBuddySettings } from './settings-file.ts'
 import { WORKBUDDY_VERSION } from './version.ts'
@@ -290,26 +290,29 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** This process's share of the refresh jitter; drawn once so every region agrees. */
   const catalogJitterMs = drawCatalogJitter()
+  /** Refusal kinds that hand the next request to a whitelisted account. */
+  const SWITCHABLE = new Set(['daily_model', 'model_busy', 'credits_exhausted'])
   /**
-   * Record a refusal against the account that was on the wire, then — only for
-   * a daily model limit, only when the user opted in — hand the *next* request
-   * to a whitelisted account. A switch never touches a request already in
-   * flight: the shim resolves one credential per request.
+   * Record a refusal against the account that was on the wire, then — when the
+   * user opted in and the refusal is one a switch can fix (daily model limit,
+   * busy model, or exhausted credits) — hand the *next* request to a
+   * whitelisted account. A switch never touches a request already in flight:
+   * the shim resolves one credential per request.
    */
-  const observeLimit = (region: 'cn' | 'global') => (credential: Parameters<typeof client.fetchCredits>[0], model: string, limit: { kind: string; observedAt: number; resetAt?: number; code?: number }): void => {
+  const observeLimit = (region: 'cn' | 'global') => (credential: Parameters<typeof client.fetchCredits>[0], model: string, limit: WorkBuddyLimitObservation): void => {
     const target = region === 'cn' ? cnStore : store
-    target.observeLimit(credential, model, limit as Parameters<typeof target.observeLimit>[2])
-    if (limit.kind !== 'daily_model' || current().autoSwitchOnLimit !== true) return
+    target.observeLimit(credential, model, limit)
+    if (!SWITCHABLE.has(limit.kind) || current().autoSwitchOnLimit !== true) return
     void (async () => {
       const from = target.selectedId()
       if (from === undefined) return
-      const to = await target.findBackupFor(model, Date.now())
+      const to = await target.findBackupFor(model, Date.now(), limit.kind)
       // Nothing to hand over to: keep the current account rather than rotate
       // through accounts that are themselves out.
       if (to === undefined) return
       await target.select(to)
-      autoSwitch.last = { region, model, from, to, at: Date.now() }
-      ctx.logger.info(`dsh-workbuddy: switched ${region} account after ${model} hit its daily limit`)
+      autoSwitch.last = { region, model, from, to, at: Date.now(), kind: limit.kind }
+      ctx.logger.info(`dsh-workbuddy: switched ${region} account after ${model} was refused (${limit.kind})`)
       // The new account may see a different catalog; re-read it when possible so
       // the picker matches what the next request will actually use.
       try {
@@ -450,7 +453,7 @@ export function apply(ctx: Context, config: Config): void {
    * the user did not make. Recorded, never pushed into a session.
    */
   const autoSwitch = {
-    last: undefined as { region: 'cn' | 'global'; model: string; from: string; to: string; at: number } | undefined,
+    last: undefined as { region: 'cn' | 'global'; model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind } | undefined,
   }
   const today = (): string => new Date().toLocaleDateString('en-CA')
 

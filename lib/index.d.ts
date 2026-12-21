@@ -94,6 +94,7 @@ interface WorkBuddyComposerQuota {
     from: string;
     to: string;
     at: number;
+    kind: WorkBuddyLimitKind;
   };
 }
 /** Billing convenience facts for one model, rendered as card badges. */
@@ -263,6 +264,7 @@ type WorkBuddyWebStatus = {
     from: string;
     to: string;
     at: number;
+    kind: WorkBuddyLimitKind;
   };
 } | {
   status: 'error';
@@ -586,12 +588,17 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   /**
    * The first whitelisted account that is not currently out of `model`.
    *
-   * An account counts as available only when it has no record for the model, or
-   * when the record names a reset that has already passed. A record without a
-   * reset time is treated as still limited: switching onto an account that is
-   * itself exhausted only turns one failure into another.
+   * An account counts as available only when it has no active record that would
+   * block it for this trigger. A daily model limit or a busy model blocks on
+   * that same model; exhausted credits are account-wide, so such an account is
+   * skipped for any trigger. A record without a reset time is treated as still
+   * in force: switching onto an account that is itself out only turns one
+   * failure into another.
    */
-  findBackupFor(model: string, now: number): Promise<string | undefined>;
+  findBackupFor(model: string, now: number, trigger?: WorkBuddyLimitKind): Promise<string | undefined>;
+  private activeLimit;
+  private hasActiveLimit;
+  private hasAnyActiveCreditExhaustion;
   /** Fill missing editions from the upstream's official account profile once. */
   refreshAccountEditions(fetchEdition: (credential: WorkBuddyCredential) => Promise<WorkBuddyAccountEdition | undefined>): Promise<void>;
   current(): Promise<WorkBuddyCredential | undefined>;
@@ -616,7 +623,7 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     model: string;
   })[]>;
   /** Whether this account is still out of `model`, per the recorded observation. */
-  isLimited(accountId: string, model: string, now: number): Promise<boolean>;
+  isLimited(accountId: string, model: string, now: number, kinds?: readonly WorkBuddyLimitKind[]): Promise<boolean>;
   private invalidateAccountCredits;
   /**
    * Drop one account's limits and write the rest back.

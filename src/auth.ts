@@ -30,7 +30,7 @@ import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyCredits, WorkBuddyRefreshOutcome, WorkBuddyRegion } from './upstream.ts'
 import { SESSION_EXPIRED_MESSAGE } from './display.ts'
 import { forgetLimits, readLimitFile, recordLimit, removeLimitFile, writeLimitFile } from './limit-store.ts'
-import type { WorkBuddyAccountEdition, WorkBuddyComposerQuota, WorkBuddyLimitObservation } from './status-paths.ts'
+import type { WorkBuddyAccountEdition, WorkBuddyComposerQuota, WorkBuddyLimitKind, WorkBuddyLimitObservation } from './status-paths.ts'
 
 export type { WorkBuddyAccountEdition } from './status-paths.ts'
 
@@ -1026,17 +1026,42 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   /**
    * The first whitelisted account that is not currently out of `model`.
    *
-   * An account counts as available only when it has no record for the model, or
-   * when the record names a reset that has already passed. A record without a
-   * reset time is treated as still limited: switching onto an account that is
-   * itself exhausted only turns one failure into another.
+   * An account counts as available only when it has no active record that would
+   * block it for this trigger. A daily model limit or a busy model blocks on
+   * that same model; exhausted credits are account-wide, so such an account is
+   * skipped for any trigger. A record without a reset time is treated as still
+   * in force: switching onto an account that is itself out only turns one
+   * failure into another.
    */
-  async findBackupFor(model: string, now: number): Promise<string | undefined> {
+  async findBackupFor(model: string, now: number, trigger: WorkBuddyLimitKind = 'daily_model'): Promise<string | undefined> {
     await this.ensureLimits()
+    const blocking: readonly WorkBuddyLimitKind[] = trigger === 'credits_exhausted'
+      ? ['daily_model', 'model_busy', 'credits_exhausted']
+      : ['daily_model', 'model_busy']
     for (const accountId of await this.backupCandidates()) {
-      if (!(await this.isLimited(accountId, model, now))) return accountId
+      if (blocking.some(kind => this.hasActiveLimit(accountId, model, now, kind))) continue
+      // Credits are account-wide: an account that ran out on any model is out.
+      if (trigger === 'credits_exhausted' && this.hasAnyActiveCreditExhaustion(accountId, now)) continue
+      return accountId
     }
     return undefined
+  }
+
+  private activeLimit(accountId: string, model: string, now: number, kinds: readonly WorkBuddyLimitKind[]): boolean {
+    const limit = this.modelLimits.get(accountId)?.get(model)
+    if (limit === undefined || !kinds.includes(limit.kind)) return false
+    return limit.resetAt === undefined || limit.resetAt > now
+  }
+
+  private hasActiveLimit(accountId: string, model: string, now: number, kind: WorkBuddyLimitKind): boolean {
+    return this.activeLimit(accountId, model, now, [kind])
+  }
+
+  private hasAnyActiveCreditExhaustion(accountId: string, now: number): boolean {
+    for (const [model, limit] of this.modelLimits.get(accountId) ?? []) {
+      if (limit.kind === 'credits_exhausted' && (limit.resetAt === undefined || limit.resetAt > now)) return true
+    }
+    return false
   }
 
   /** Fill missing editions from the upstream's official account profile once. */
@@ -1221,10 +1246,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   }
 
   /** Whether this account is still out of `model`, per the recorded observation. */
-  async isLimited(accountId: string, model: string, now: number): Promise<boolean> {
+  async isLimited(accountId: string, model: string, now: number, kinds: readonly WorkBuddyLimitKind[] = ['daily_model', 'model_busy', 'cycle_quota', 'credits_exhausted', 'unknown']): Promise<boolean> {
     await this.ensureLimits()
-    const limit = this.modelLimits.get(accountId)?.get(model)
-    return limit !== undefined && (limit.resetAt === undefined || limit.resetAt > now)
+    return this.activeLimit(accountId, model, now, kinds)
   }
 
   private invalidateAccountCredits(accountId: string): void {
