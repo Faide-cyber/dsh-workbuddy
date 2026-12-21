@@ -32,7 +32,7 @@ const STYLE = `
 .dsh-workbuddy-quota-bar::-webkit-progress-bar{background:var(--dsw-alias-border-l3);border-radius:999px}
 .dsh-workbuddy-quota-bar::-webkit-progress-value{background:var(--dsw-alias-label-secondary);border-radius:999px}
 .dsh-workbuddy-quota-bar::-moz-progress-bar{background:var(--dsw-alias-label-secondary);border-radius:999px}
-.dsh-workbuddy-quota-popover{position:fixed;z-index:1000;width:max-content;max-width:min(336px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:8px 10px;margin:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;outline:none}
+.dsh-workbuddy-quota-popover{position:fixed;z-index:1000;width:max-content;max-width:min(420px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:8px 10px;margin:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;outline:none}
 .dsh-workbuddy-quota-row{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .dsh-workbuddy-quota-row+.dsh-workbuddy-quota-row{margin-top:5px;padding-top:5px;border-top:1px solid var(--dsw-alias-border-l2)}
 .dsh-workbuddy-quota-row strong{font-weight:500}
@@ -40,8 +40,11 @@ const STYLE = `
 .dsh-workbuddy-quota-link{display:block;width:100%;margin-top:8px;padding:8px 0 0;border:0;border-top:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-link,var(--dsw-alias-label-primary));font:inherit;text-align:start;cursor:pointer}
 .dsh-workbuddy-quota-link:hover{text-decoration:underline}
 .dsh-workbuddy-quota-link:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:3px;border-radius:2px}
-.dsh-workbuddy-quota-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2)}
-.dsh-workbuddy-quota-switch{display:flex;align-items:center;gap:6px;min-width:0}
+.dsh-workbuddy-quota-actions{display:flex;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dsh-workbuddy-quota-switch{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto}
+.dsh-workbuddy-quota-auto{display:flex;align-items:center;gap:6px;min-width:0;flex:0 1 auto;font-size:12px;color:var(--dsw-alias-label-secondary)}
+.dsh-workbuddy-quota-auto-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-workbuddy-quota-spacer{flex:1 1 auto;min-width:0}
 .dsh-workbuddy-quota-trigger{display:inline-flex;align-items:center;gap:6px;height:24px;max-width:170px;box-sizing:border-box;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
 .dsh-workbuddy-quota-trigger:hover,.dsh-workbuddy-quota-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
 .dsh-workbuddy-quota-trigger:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
@@ -51,15 +54,13 @@ const STYLE = `
 .dsh-workbuddy-quota-menu-head{padding:6px 8px 4px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
 .dsh-workbuddy-quota-account{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;margin:0;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:start;cursor:pointer}
 .dsh-workbuddy-quota-account:hover{background:var(--dsw-alias-interactive-bg-hover)}
-.dsh-workbuddy-quota-account[aria-current=true]{font-weight:600}
+.dsh-workbuddy-quota-account[aria-current=true]{font-weight:400}
 .dsh-workbuddy-quota-account:disabled{cursor:default;opacity:.6}
 .dsh-workbuddy-quota-account-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-workbuddy-quota-account-meta{flex:none;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
 .dsh-workbuddy-quota-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsh-workbuddy-quota-icon:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-workbuddy-quota-icon:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
-.dsh-workbuddy-quota-toggle{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--dsw-alias-label-secondary);font-size:12px}
-.dsh-workbuddy-quota-pre{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-secondary)}
 .dsh-workbuddy-quota-hint{margin:2px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
 .dsh-workbuddy-quota-note{margin-top:6px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}
 `
@@ -377,6 +378,16 @@ function QuotaControl({ region, model, t }: {
                   </span>
                   <span className="dsh-workbuddy-quota-chevron"><CaretDown /></span>
                 </button>
+                <span className="dsh-workbuddy-quota-auto" title={t('quotaAutoSwitchHint')}>
+                  <Switch
+                    checked={quota?.autoSwitchOnLimit === true}
+                    label={t('quotaAutoSwitch')}
+                    disabled={busy || quota?.controlKey === undefined}
+                    onChange={enabled => { void control({ action: 'setAutoSwitchOnLimit', enabled }) }}
+                  />
+                  <span className="dsh-workbuddy-quota-auto-label">{t('quotaAutoSwitch')}</span>
+                </span>
+                <span className="dsh-workbuddy-quota-spacer" aria-hidden="true" />
                 <button
                   type="button"
                   className="dsh-workbuddy-quota-icon"
@@ -434,17 +445,6 @@ function QuotaControl({ region, model, t }: {
               )
               : null}
             {(quota?.accounts?.length ?? 0) < 2 ? <p className="dsh-workbuddy-quota-hint">{t('quotaNoOtherAccount')}</p> : null}
-            <div className="dsh-workbuddy-quota-toggle">
-              <span className="dsh-workbuddy-quota-pre">
-                <Switch
-                  checked={quota?.autoSwitchOnLimit === true}
-                  label={t('quotaAutoSwitch')}
-                  disabled={busy || quota?.controlKey === undefined}
-                  onChange={enabled => { void control({ action: 'setAutoSwitchOnLimit', enabled }) }}
-                />
-              </span>
-              <span>{t('quotaAutoSwitch')}</span>
-            </div>
             <p className="dsh-workbuddy-quota-hint">{t('quotaAutoSwitchHint')}</p>
             {quota?.lastAutoSwitch === undefined ? null : (
               <p className="dsh-workbuddy-quota-note">
