@@ -10,7 +10,9 @@ const cleanup: string[] = []
 afterEach(async () => {
   while (cleanup.length > 0) {
     const path = cleanup.pop()
-    if (path !== undefined) await rm(path, { recursive: true, force: true })
+    // The store persists limits fire-and-forget, so a write may still land as
+    // the test tears its scratch directory down.
+    if (path !== undefined) await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
   }
 })
 
