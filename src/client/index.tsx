@@ -14,7 +14,6 @@ import { ComposerQuota, type ModelDirectory } from './ComposerQuota.tsx'
 /** Minimal public shape; the client services are injected by DSH at runtime. */
 interface ClientContext {
   get?(name: 'modelDirectories'): { directoryFor(id: string): { store: ModelDirectory } } | undefined
-  get?(name: 'pluginNavigation'): { openBundle?(name: string): void } | undefined
   inject?(names: string[], callback: (ctx: ClientContext) => void): void
   effect(effect: () => void | (() => void), name?: string): void
   locale: {
@@ -75,11 +74,7 @@ export function apply(ctx: ClientContext): void {
       if (directories === undefined) return
       scope.slots.inject('conversation.input.right', () => scope.slots.register({
         name: 'conversation.input.right', id: 'workbuddy-quota', order: 15, locale: namespace,
-        inject: (sessionId: string) => {
-          const navigation = scope.get?.('pluginNavigation')
-          return { directory: directories.directoryFor(sessionId).store, t,
-            ...navigation?.openBundle === undefined ? {} : { openSettings: () => navigation.openBundle?.('dsh-workbuddy') } }
-        },
+        inject: (sessionId: string) => ({ directory: directories.directoryFor(sessionId).store, t }),
       }, ComposerQuota))
     })
     // Outside Settings too: an automated check-in can fail while no card is
