@@ -1141,18 +1141,6 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                         </div>
                                       : null}
                                     {account.credits === undefined ? null : <span style={modelRateStyle}>{t('creditsTotal', { total: formatCount(account.credits.total) })}</span>}
-                                    {/* Without a check-in row there is no other home for this switch. */}
-                                    {cardRegion === 'cn' && account.edition !== 'education' ? null : (
-                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
-                                      <Switch
-                                        checked={account.backup === true}
-                                        label={t('quotaBackupAccount')}
-                                        disabled={busy || controlKey === undefined}
-                                        onChange={enabled => { void runControl({ action: 'setAccountBackup', region: cardRegion, accountId: account.id, backup: enabled }) }}
-                                      />
-                                      <span>{t('quotaBackupAccount')}</span>
-                                    </label>
-                                    )}
                                     {(account.limits?.length ?? 0) === 0
                                       ? null
                                       : (
@@ -1177,6 +1165,26 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                               : t('connectivityFailed', { message: connectivityFeedback[`${cardRegion}:${account.id}`]!.message ?? t('requestFailed') })}
                                           {connectivityFeedback[`${cardRegion}:${account.id}`]!.checkedAt === undefined ? '' : ` · ${t('connectivityCheckedAt', { time: formatTime(connectivityFeedback[`${cardRegion}:${account.id}`]!.checkedAt) })}`}
                                         </span>}
+                                   {/* Every account gets this row, whether or not it can check in:
+                                       international and education accounts keep the switch on the right
+                                       in the same position as the personal domestic ones. */}
+                                   {cardRegion === 'cn' && account.edition !== 'education'
+                                     ? null
+                                     : (
+                                       <div style={accountRowStyle}>
+                                         <span style={accountActionsStyle}>
+                                           <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                                             <span>{t('quotaBackupAccount')}</span>
+                                             <Switch
+                                               checked={account.backup === true}
+                                               label={t('quotaBackupAccount')}
+                                               disabled={busy || controlKey === undefined}
+                                               onChange={enabled => { void runControl({ action: 'setAccountBackup', region: cardRegion, accountId: account.id, backup: enabled }) }}
+                                             />
+                                           </label>
+                                         </span>
+                                       </div>
+                                     )}
                                    {cardRegion === 'cn' && account.edition !== 'education'
                                      ? <div style={accountRowStyle}>
                                          <div style={accountTextStyle}>

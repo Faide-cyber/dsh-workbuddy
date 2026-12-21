@@ -47,9 +47,9 @@ const STYLE = `
 .dsh-workbuddy-quota-trigger:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
 .dsh-workbuddy-quota-trigger-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .dsh-workbuddy-quota-chevron{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
-.dsh-workbuddy-quota-menu{position:fixed;z-index:1001;min-width:200px;max-width:280px;box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:13px;line-height:20px;outline:none}
+.dsh-workbuddy-quota-menu{position:fixed;inset:auto;z-index:1001;margin:0;min-width:200px;max-width:min(280px,calc(100vw - 24px));box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:13px;line-height:20px;outline:none}
 .dsh-workbuddy-quota-menu-head{padding:6px 8px 4px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
-.dsh-workbuddy-quota-account{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:start;cursor:pointer}
+.dsh-workbuddy-quota-account{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;margin:0;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:start;cursor:pointer}
 .dsh-workbuddy-quota-account:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-workbuddy-quota-account[aria-current=true]{font-weight:600}
 .dsh-workbuddy-quota-account:disabled{cursor:default;opacity:.6}
@@ -208,11 +208,11 @@ function QuotaControl({ region, model, t }: {
       popup.style.left = `${left}px`
       popup.style.top = `${below + box.height > window.innerHeight - 12 && above >= 12 ? above : below}px`
     }
-    place()
     if (typeof popup.showPopover === 'function') {
       popup.setAttribute('popover', 'manual')
       popup.showPopover()
     }
+    place()
     const outside = (event: PointerEvent) => {
       if (event.target instanceof Node && !anchor.contains(event.target) && !popup.contains(event.target)) setMenuOpen(false)
     }
