@@ -194,6 +194,23 @@ describe('WorkBuddyAccountStore', () => {
     store.markSessionDead(account!.id, '会话已失效')
     await store.importCredential({ ...credential, accessToken: 'fresh' }, account!.id)
     expect(store.sessionDeadReason(account!.id)).toBeUndefined()
+    expect(store.creditSnapshot(account!.id)).toBeUndefined()
+    await store.refreshCreditSnapshots(fetchCredits, ttl, ttl)
+    expect(reads).toBe(2)
+
+    // A request started before the next sign-in cannot overwrite new credits.
+    const started = Promise.withResolvers<void>()
+    const late = Promise.withResolvers<WorkBuddyCredits>()
+    const oldRefresh = store.refreshCreditSnapshots(() => {
+      started.resolve()
+      return late.promise
+    }, ttl, ttl, { force: true })
+    await started.promise
+    await store.importCredential({ ...credential, accessToken: 'newest' }, account!.id)
+    await store.refreshCreditSnapshots(async () => ({ total: 42, accounts: [] }), ttl, ttl)
+    late.reject(new Error('old session'))
+    await oldRefresh
+    expect(store.creditSnapshot(account!.id)?.credits?.total).toBe(42)
   })
 
   it('merges the official desktop edition into an existing sidecar account', async () => {

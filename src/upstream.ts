@@ -143,7 +143,14 @@ export interface WorkBuddyRefreshOutcome {
 /** Chat answer: either a live SSE response or a classified failure. */
 export type WorkBuddyChatResult =
   | { ok: true; response: Response }
-  | { ok: false; status: number; kind: UpstreamErrorKind; message: string }
+  | { ok: false; status: number; kind: UpstreamErrorKind; message: string; retryAt?: number }
+
+function retryAfterAt(value: string | null, now: number): number | undefined {
+  if (value === null) return undefined
+  const time = /^\d+$/u.test(value) ? now + Number(value) * 1000
+    : value.endsWith(' GMT') ? Date.parse(value) : NaN
+  return Number.isSafeInteger(time) && time >= now && time <= 8.64e15 ? time : undefined
+}
 
 const CN_CHAT_BASE = 'https://copilot.tencent.com'
 const CN_BILLING_BASE = 'https://www.codebuddy.cn'
@@ -845,11 +852,13 @@ export class WorkBuddyUpstreamClient {
     const kind = isSessionRevoked(response.status, response.headers.get('www-authenticate'), text)
       ? 'session_dead' as const
       : classifyUpstreamError(response.status, text)
+    const retryAt = response.status === 429 ? retryAfterAt(response.headers.get('retry-after'), Date.now()) : undefined
     return {
       ok: false,
       status: response.status,
       kind,
       message: kind === 'session_dead' ? SESSION_EXPIRED_MESSAGE : text,
+      ...retryAt === undefined ? {} : { retryAt },
     }
   }
 

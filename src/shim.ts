@@ -58,6 +58,9 @@ export interface WorkBuddyShimOptions {
    * its model list and the picker stops offering a model this account cannot use.
    */
   onModelUnavailable?: (id: string) => void
+  onLimitObserved?: (credential: Awaited<ReturnType<WorkBuddyCredentialStoreLike['resolve']>>, model: string, limit: {
+    kind: 'hard_credit' | 'soft_rate'; observedAt: number; retryAt?: number
+  }) => void
   logger?: ShimLogger
 }
 
@@ -258,11 +261,21 @@ export function createWorkBuddyShim(options: WorkBuddyShimOptions): WorkBuddyShi
     const result = await client.chatStream(credential, forwarded, controller.signal)
 
     if (!result.ok) {
+      const model = modelOf(prepared)
+      if (model !== undefined && (result.kind === 'hard_credit' || result.kind === 'soft_rate')) {
+        const observedAt = Date.now()
+        options.onLimitObserved?.(credential, model, {
+          kind: result.kind, observedAt,
+          ...result.retryAt === undefined ? {} : { retryAt: result.retryAt },
+        })
+        if (result.kind === 'soft_rate' && result.retryAt !== undefined) {
+          res.setHeader('Retry-After', String(Math.max(0, Math.ceil((result.retryAt - observedAt) / 1000))))
+        }
+      }
       // A "not allowed for user type" refusal is a capability fact about this
       // account, not a transient error: remember it so the picker stops offering
       // a model that can only ever 400 here.
       if (isModelNotAllowed(result.message)) {
-        const model = modelOf(prepared)
         if (model !== undefined && !catalog.isUnavailable(model)) {
           catalog.markUnavailable(model)
           options.onModelUnavailable?.(model)

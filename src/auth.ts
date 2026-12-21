@@ -1089,13 +1089,15 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
         await running
         continue
       }
-      const refresh = (async (): Promise<void> => {
+      const refresh: Promise<void> = Promise.resolve().then(async () => {
         try {
           const credential = await this.resolveFor(record.id)
           const credits = await fetchCredits(credential)
+          if (this.creditInflight.get(record.id) !== refresh) return
           this.creditSnapshots.set(record.id, { credits, checkedAt: Date.now() })
           this.clearSessionDead(record.id)
         } catch (error: unknown) {
+          if (this.creditInflight.get(record.id) !== refresh) return
           // `.message`, not `String(error)`: the card shows this text verbatim,
           // and an `Error: ` prefix in front of a sentence the user is meant to
           // read and act on is noise.
@@ -1103,12 +1105,12 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
           if (message === SESSION_EXPIRED_MESSAGE) this.markSessionDead(record.id, message)
           this.creditSnapshots.set(record.id, { error: message.slice(0, 300), checkedAt: Date.now() })
         }
-      })()
+      })
       this.creditInflight.set(record.id, refresh)
       try {
         await refresh
       } finally {
-        this.creditInflight.delete(record.id)
+        if (this.creditInflight.get(record.id) === refresh) this.creditInflight.delete(record.id)
       }
     }
     return this.creditSnapshots
@@ -1116,6 +1118,12 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
 
   creditSnapshot(accountId: string): WorkBuddyCreditSnapshot | undefined {
     return this.creditSnapshots.get(accountId)
+  }
+
+  private invalidateAccountCredits(accountId: string): void {
+    this.creditInflight.delete(accountId)
+    this.creditSnapshots.delete(accountId)
+    this.clearSessionDead(accountId)
   }
 
   /** The reason this account's session was revoked, or undefined while it lives. */
@@ -1154,7 +1162,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     this.selectedAccountId = id
     await this.persist()
     // Signing in again is the fix for a revoked session, so the marker goes.
-    this.clearSessionDead(id)
+    this.invalidateAccountCredits(id)
     return next
   }
 
@@ -1193,11 +1201,11 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
         ...next.nickname === undefined ? {} : { nickname: next.nickname },
       }
       updated.push(id)
-      this.clearSessionDead(id)
     }
     if (added.length === 0 && updated.length === 0) return { added, updated }
     if (this.selectedAccountId === undefined) this.selectedAccountId = added[0] ?? updated[0]
     await this.persist()
+    for (const id of [...added, ...updated]) this.invalidateAccountCredits(id)
     return { added, updated }
   }
 
