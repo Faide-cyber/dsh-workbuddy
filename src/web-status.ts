@@ -17,7 +17,7 @@ import type { WorkBuddyCatalog } from './catalog.ts'
 import { requestIsTrusted } from './loopback.ts'
 import type { CheckinFailure } from './display.ts'
 import { WORKBUDDY_STATUS_PATH } from './status-paths.ts'
-import type { WorkBuddyLimitKind, WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebProbeSection, WorkBuddyWebRegion, WorkBuddyWebStatus } from './status-paths.ts'
+import type { WorkBuddyComposerQuotaDisplay, WorkBuddyLimitKind, WorkBuddyWebAccount, WorkBuddyWebModelBadge, WorkBuddyWebProbeSection, WorkBuddyWebRegion, WorkBuddyWebStatus } from './status-paths.ts'
 
 export { WORKBUDDY_STATUS_PATH } from './status-paths.ts'
 export type { WorkBuddyWebStatus } from './status-paths.ts'
@@ -40,6 +40,8 @@ export interface WorkBuddyStatusRouteOptions {
   autoCheckin?: () => boolean
   /** Whether a daily model limit may hand the next request to a whitelisted account. */
   autoSwitchOnLimit?: () => boolean
+  /** How the composer shows quota: hidden, percent only, or the thin bar. */
+  quotaDisplay?: () => WorkBuddyComposerQuotaDisplay
   /** The most recent automatic hand-over, so the card can explain the selection. */
   lastAutoSwitch?: () => { region: 'cn' | 'global'; model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind } | undefined
   /**
@@ -261,6 +263,7 @@ export async function workBuddyAiWebStatus(
     autoCheckin: deps.autoCheckin?.() ?? false,
     ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },
     ...deps.lastAutoSwitch === undefined || deps.lastAutoSwitch() === undefined ? {} : { lastAutoSwitch: deps.lastAutoSwitch()! },
+    ...deps.quotaDisplay === undefined ? {} : { quotaDisplay: deps.quotaDisplay() },
     // Probe state rides the signed-in document so the card can render the
     // consent switch and results without a second request. The control key
     // travels with it: this response already passed the loopback guard, and the
@@ -322,8 +325,10 @@ export function workBuddyAiStatusHandler(
         const quota = await store.composerQuota(model)
         const rows = await store.accounts()
         const lastAutoSwitch = deps.lastAutoSwitch?.()
+        const mark = quota.accountId === undefined ? undefined : store.dailyCreditFor(quota.accountId)
         json(res, 200, {
           ...quota,
+          ...mark === undefined ? {} : { todaySinceObservation: mark.sinceObservation },
           accounts: rows.map(account => ({
             id: account.id,
             label: account.note ?? account.nickname ?? account.id,
@@ -332,6 +337,7 @@ export function workBuddyAiStatusHandler(
           })),
           ...deps.controlKey === undefined ? {} : { controlKey: deps.controlKey },
           ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },
+          ...deps.quotaDisplay === undefined ? {} : { quotaDisplay: deps.quotaDisplay() },
           ...lastAutoSwitch === undefined || lastAutoSwitch.region !== region ? {} : { lastAutoSwitch },
         })
         return

@@ -28,8 +28,9 @@ import { basename, dirname, join } from 'node:path'
 import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyCredits, WorkBuddyRefreshOutcome, WorkBuddyRegion } from './upstream.ts'
-import { SESSION_EXPIRED_MESSAGE } from './display.ts'
+import { SESSION_EXPIRED_MESSAGE, spendableCreditPackages } from './display.ts'
 import { forgetLimits, readLimitFile, recordLimit, removeLimitFile, writeLimitFile } from './limit-store.ts'
+import { forgetDailyCredits, localDayKey, readDailyCreditFile, recordDailyCredit, removeDailyCreditFile, writeDailyCreditFile, type DailyCreditHigh } from './daily-credits.ts'
 import type { WorkBuddyAccountEdition, WorkBuddyComposerQuota, WorkBuddyLimitKind, WorkBuddyLimitObservation } from './status-paths.ts'
 
 export type { WorkBuddyAccountEdition } from './status-paths.ts'
@@ -71,6 +72,8 @@ export interface WorkBuddyStoreOptions {
   region?: WorkBuddyRegion
   /** Explicit limit-file path, defaulting to `<ownPath>.limits.json`. */
   limitsPath?: string
+  /** Explicit daily credit high-water file, defaulting to `<ownPath>.daily-credits.json`. */
+  dailyCreditsPath?: string
   /** Performs the upstream token refresh. */
   refresh: (credential: WorkBuddyCredential) => Promise<WorkBuddyRefreshOutcome>
   /** Refresh this long before actual expiry; default five minutes. */
@@ -85,6 +88,8 @@ export const WORKBUDDY_CN_AUTH_FILENAME = '.workbuddy-cn-auth.json'
 export const WORKBUDDY_ACCOUNTS_SUFFIX = '.accounts.json'
 /** Sidecar holding per-model limit observations for this region's accounts. */
 export const WORKBUDDY_LIMITS_SUFFIX = '.limits.json'
+/** Sidecar holding per-account, per-day spendable credit high-water marks. */
+export const WORKBUDDY_DAILY_CREDITS_SUFFIX = '.daily-credits.json'
 
 /** Env variable that overrides the desktop auth-file location. */
 export const WORKBUDDY_AUTH_FILE_ENV = 'WORKBUDDY_AUTH_FILE'
@@ -477,6 +482,12 @@ export interface WorkBuddyCredentialStoreLike {
   status(): Promise<WorkBuddyAuthStatus>
   importCredential(credential: WorkBuddyCredential): Promise<WorkBuddyCredential>
   logout(): Promise<void>
+  /** Account-aware stores expose whitelist failover; the legacy single-account store does not. */
+  selectedId?(): string | undefined
+  backupCandidates?(): Promise<readonly string[]>
+  resolveFor?(accountId: string): Promise<WorkBuddyCredential>
+  findBackupFor?(model: string, now: number, trigger?: WorkBuddyLimitKind): Promise<string | undefined>
+  select?(accountId: string): Promise<void>
 }
 
 /**
@@ -753,6 +764,12 @@ function accountIdFor(region: WorkBuddyRegion, credential: WorkBuddyCredential):
   return accountIdForUid(region, `${credential.domain}:${credential.accessToken}`)
 }
 
+/** Spendable total as the card shows it: positive, unexpired packs summed; `total` < 0 means unlimited. */
+function spendableTotal(credits: WorkBuddyCredits): number {
+  if (credits.total < 0 || credits.accounts.length === 0) return credits.total
+  return spendableCreditPackages(credits.accounts).reduce((sum, pack) => sum + pack.remain, 0)
+}
+
 function parseStoredCredential(value: unknown): WorkBuddyCredential | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const stored = value as Record<string, unknown>
@@ -795,6 +812,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   /** Lazily loaded from disk on first use, then kept in memory and written back. */
   private limitsLoaded = false
   private limitsPathOverride: string | undefined
+  private dailyCredits = new Map<string, DailyCreditHigh>()
+  private dailyCreditsLoaded = false
+  private dailyCreditsPathOverride: string | undefined
   /**
    * Accounts whose Keycloak session the upstream revoked.
    *
@@ -816,6 +836,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     // Beside the account file it describes, so a store pointed at a scratch
     // directory can never write into the real profile.
     this.limitsPathOverride = options.limitsPath ?? `${this.accountOwnPath}${WORKBUDDY_LIMITS_SUFFIX}`
+    this.dailyCreditsPathOverride = options.dailyCreditsPath ?? `${this.accountOwnPath}${WORKBUDDY_DAILY_CREDITS_SUFFIX}`
   }
 
   accountRegion(): WorkBuddyRegion { return this.region }
@@ -1034,15 +1055,29 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
    * in force: switching onto an account that is itself out only turns one
    * failure into another.
    */
-  async findBackupFor(model: string, now: number, trigger: WorkBuddyLimitKind = 'daily_model'): Promise<string | undefined> {
+  async findBackupFor(
+    model: string,
+    now: number,
+    trigger: WorkBuddyLimitKind = 'daily_model',
+    options?: { exclude?: readonly string[]; forSeamlessRetry?: boolean },
+  ): Promise<string | undefined> {
     await this.ensureLimits()
     const blocking: readonly WorkBuddyLimitKind[] = trigger === 'credits_exhausted'
       ? ['daily_model', 'model_busy', 'credits_exhausted']
       : ['daily_model', 'model_busy']
     for (const accountId of await this.backupCandidates()) {
+      if (options?.exclude?.includes(accountId) === true) continue
+      if (this.sessionDead.has(accountId)) continue
       if (blocking.some(kind => this.hasActiveLimit(accountId, model, now, kind))) continue
       // Credits are account-wide: an account that ran out on any model is out.
       if (trigger === 'credits_exhausted' && this.hasAnyActiveCreditExhaustion(accountId, now)) continue
+      // A seamless retry must not land on an account whose last known balance
+      // is already zero (for example a zero-credit account that has not yet
+      // refused anything).
+      if (options?.forSeamlessRetry === true && trigger !== 'credits_exhausted') {
+        const snapshot = this.creditSnapshots.get(accountId)
+        if (snapshot?.credits !== undefined && snapshot.credits.total >= 0 && spendableTotal(snapshot.credits) <= 0) continue
+      }
       return accountId
     }
     return undefined
@@ -1143,6 +1178,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     options?: { force?: boolean },
   ): Promise<ReadonlyMap<string, WorkBuddyCreditSnapshot>> {
     const records = await this.readAccounts()
+    await this.ensureDailyCredits()
     const now = Date.now()
     const force = options?.force === true
     if (force) this.clearSessionDead()
@@ -1170,8 +1206,27 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
           const credential = await this.resolveFor(record.id)
           const credits = await fetchCredits(credential)
           if (this.creditInflight.get(record.id) !== refresh) return
-          this.creditSnapshots.set(record.id, { credits, checkedAt: Date.now() })
+          const fetchedAt = Date.now()
+          this.creditSnapshots.set(record.id, { credits, checkedAt: fetchedAt })
           this.clearSessionDead(record.id)
+          // The composer bar's denominator: spendable total can only move the
+          // mark up; a new local day starts a fresh mark.
+          const spendable = spendableTotal(credits)
+          if (recordDailyCredit(this.dailyCredits, record.id, spendable, fetchedAt)) {
+            void this.persistDailyCredits()
+          }
+          // Exhausted credits end when a real balance is readable again; a
+          // credits refusal has no upstream reset time to wait for.
+          if (spendable > 0) {
+            const models = this.modelLimits.get(record.id)
+            if (models !== undefined) {
+              for (const [model, observation] of [...models]) {
+                if (observation.kind === 'credits_exhausted') models.delete(model)
+              }
+              if (models.size === 0) this.modelLimits.delete(record.id)
+              void this.persistLimits()
+            }
+          }
         } catch (error: unknown) {
           if (this.creditInflight.get(record.id) !== refresh) return
           // `.message`, not `String(error)`: the card shows this text verbatim,
@@ -1226,15 +1281,42 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   async composerQuota(model: string): Promise<WorkBuddyComposerQuota> {
     await this.readAccounts()
     await this.ensureLimits()
+    await this.ensureDailyCredits()
     const accountId = this.selectedId()
     if (accountId === undefined) return {}
     const snapshot = this.creditSnapshot(accountId)
     const limit = this.modelLimits.get(accountId)?.get(model)
+    const marks = this.dailyCreditFor(accountId)
     return {
       accountId,
       ...snapshot?.credits === undefined ? {} : { credits: snapshot.credits },
       ...snapshot?.error === undefined ? {} : { unavailable: true },
       ...limit === undefined ? {} : { limit },
+      ...marks === undefined ? {} : { todayHighest: marks.highest },
+    }
+  }
+
+  /** Today's credit high-water mark for one account, when one was observed today. */
+  dailyCreditFor(accountId: string): DailyCreditHigh | undefined {
+    const mark = this.dailyCredits.get(accountId)
+    if (mark === undefined || mark.day !== localDayKey(Date.now())) return undefined
+    return mark
+  }
+
+  /** Load the daily marks once; a missing file simply yields none. */
+  private async ensureDailyCredits(): Promise<void> {
+    if (this.dailyCreditsLoaded) return
+    this.dailyCreditsLoaded = true
+    for (const [accountId, mark] of await readDailyCreditFile(this.dailyCreditsPath())) this.dailyCredits.set(accountId, mark)
+  }
+
+  private dailyCreditsPath(): string { return this.dailyCreditsPathOverride ?? `${this.accountOwnPath}${WORKBUDDY_DAILY_CREDITS_SUFFIX}` }
+
+  private async persistDailyCredits(): Promise<void> {
+    try {
+      await writeDailyCreditFile(this.dailyCreditsPath(), this.dailyCredits)
+    } catch {
+      // A display mark is a convenience, never a reason to fail a chat request.
     }
   }
 
@@ -1267,8 +1349,11 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
    */
   private async dropLimits(accountId: string): Promise<void> {
     await this.ensureLimits()
+    await this.ensureDailyCredits()
     forgetLimits(this.modelLimits, accountId)
+    forgetDailyCredits(this.dailyCredits, accountId)
     await this.persistLimits()
+    await this.persistDailyCredits()
   }
 
   /** The reason this account's session was revoked, or undefined while it lives. */
@@ -1292,6 +1377,20 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     if (!records.some(record => record.id === accountId)) throw new Error('workbuddy-ai: account not found')
     this.selectedAccountId = accountId
     await this.persist()
+    // Choosing an account by hand says "I want to use this one"; a stale
+    // exhausted-credit mark must not keep routing around it.
+    await this.ensureLimits()
+    const models = this.modelLimits.get(accountId)
+    if (models !== undefined) {
+      let changed = false
+      for (const [model, observation] of [...models]) {
+        if (observation.kind === 'credits_exhausted') { models.delete(model); changed = true }
+      }
+      if (changed) {
+        if (models.size === 0) this.modelLimits.delete(accountId)
+        await this.persistLimits()
+      }
+    }
   }
 
   async importCredential(credential: WorkBuddyCredential, accountId?: string): Promise<WorkBuddyCredential> {
@@ -1400,6 +1499,8 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     this.selectedAccountId = undefined
     this.modelLimits.clear()
     this.limitsLoaded = true
+    this.dailyCredits.clear()
+    this.dailyCreditsLoaded = true
     this.creditInflight.clear()
     this.creditSnapshots.clear()
     this.clearSessionDead()
@@ -1409,5 +1510,6 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     // Signing out must not leave the next start reading limits for accounts
     // that no longer exist.
     await removeLimitFile(this.limitPath())
+    await removeDailyCreditFile(this.dailyCreditsPath())
   }
 }

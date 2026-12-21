@@ -97,6 +97,12 @@ export interface WorkBuddyComposerQuota {
   controlKey?: string
   autoSwitchOnLimit?: boolean
   lastAutoSwitch?: { model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind }
+  /** Today's highest observed spendable total for the selected account; the bar's denominator. */
+  todayHighest?: number
+  /** The mark only covers the time since the plugin first observed today (not from midnight). */
+  todaySinceObservation?: boolean
+  /** How the composer shows the quota: off, an icon+percent, or the thin bar. */
+  quotaDisplay?: 'off' | 'percent' | 'bar'
 }
 
 /** One account's recorded limits, for the read-only per-account view. */
@@ -246,6 +252,7 @@ export type WorkBuddyWebStatus =
     autoSwitchOnLimit?: boolean
     /** The most recent automatic hand-over, so the card can explain the selection. */
     lastAutoSwitch?: { region: 'cn' | 'global'; model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind }
+    quotaDisplay?: WorkBuddyComposerQuotaDisplay
   }
   | { status: 'error'; message: string }
 
@@ -278,3 +285,7 @@ export type WorkBuddyControlAction =
   | { action: 'importAccounts'; region: 'cn' | 'global'; document: string }
   | { action: 'setAccountBackup'; region: 'cn' | 'global'; accountId: string; backup: boolean }
   | { action: 'setAutoSwitchOnLimit'; enabled: boolean }
+  | { action: 'setQuotaDisplay'; mode: WorkBuddyComposerQuotaDisplay }
+
+/** Composer quota presentation; `off` hides the compact control entirely. */
+export type WorkBuddyComposerQuotaDisplay = 'off' | 'percent' | 'bar'

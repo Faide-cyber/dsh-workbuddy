@@ -23,7 +23,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-host-webserver'
 import { requestIsTrusted } from './loopback.ts'
 import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH } from './status-paths.ts'
-import type { WorkBuddyControlAction, WorkBuddyModelScope } from './status-paths.ts'
+import type { WorkBuddyComposerQuotaDisplay, WorkBuddyControlAction, WorkBuddyModelScope } from './status-paths.ts'
 
 /**
  * Largest control body accepted.
@@ -75,6 +75,7 @@ export interface WorkBuddyControlRouteOptions {
   factoryReset?: () => Promise<void>
   setAccountBackup?: (region: 'cn' | 'global', accountId: string, backup: boolean) => Promise<void>
   setAutoSwitchOnLimit?: (enabled: boolean) => Promise<void>
+  setQuotaDisplay?: (mode: WorkBuddyComposerQuotaDisplay) => Promise<void>
   checkUpdate?: () => Promise<{ state: string; version?: string; reason?: string }>
   update?: () => Promise<{ state: string; version?: string; reason?: string }>
   /**
@@ -247,6 +248,11 @@ export function parseAction(text: string): WorkBuddyControlAction | undefined {
   if (action === 'setAutoSwitchOnLimit' && typeof wrapped['enabled'] === 'boolean') {
     return { action, enabled: wrapped['enabled'] }
   }
+  if (action === 'setQuotaDisplay') {
+    const mode = wrapped['mode']
+    if (mode !== 'off' && mode !== 'percent' && mode !== 'bar') return undefined
+    return { action, mode }
+  }
   return undefined
 }
 
@@ -399,6 +405,11 @@ export function workBuddyAiControlHandler(
         case 'setAutoSwitchOnLimit':
           if (deps.setAutoSwitchOnLimit === undefined) throw new Error('automatic switching is unavailable')
           await deps.setAutoSwitchOnLimit(action.enabled)
+          json(res, 200, { state: 'ok' })
+          return
+        case 'setQuotaDisplay':
+          if (deps.setQuotaDisplay === undefined) throw new Error('quota display setting is unavailable')
+          await deps.setQuotaDisplay(action.mode)
           json(res, 200, { state: 'ok' })
           return
       }

@@ -1280,6 +1280,19 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                <label style={modelRateStyle}>{t('activeRefresh')} <input type="number" min={1} defaultValue={signedInStatus?.refreshPolicy?.activeMinutes ?? 15} onBlur={event => { void runControl({ action: 'setRefreshPolicy', activeMinutes: Number(event.currentTarget.value), inactiveMinutes: signedInStatus?.refreshPolicy?.inactiveMinutes ?? 60 }) }} style={numberInputStyle} /></label>
                                <label style={modelRateStyle}>{t('inactiveRefresh')} <input type="number" min={1} defaultValue={signedInStatus?.refreshPolicy?.inactiveMinutes ?? 60} onBlur={event => { void runControl({ action: 'setRefreshPolicy', activeMinutes: signedInStatus?.refreshPolicy?.activeMinutes ?? 15, inactiveMinutes: Number(event.currentTarget.value) }) }} style={numberInputStyle} /></label>
                              </div>
+                             <h4 style={sectionTitleStyle}>{t('quotaDisplayHeading')}</h4>
+                             <div style={rowStyle}>
+                               {(['bar', 'percent', 'off'] as const).map(mode => {
+                                 const active = (signedInStatus?.quotaDisplay ?? 'bar') === mode
+                                 return (
+                                   <label key={mode} style={{ ...modelRateStyle, display: 'flex', alignItems: 'center', gap: 6 }}>
+                                     <input type="radio" name="workbuddy-quota-display" checked={active} disabled={busy || controlKey === undefined} onChange={() => { void runControl({ action: 'setQuotaDisplay', mode }) }} />
+                                     {t(mode === 'bar' ? 'quotaDisplayBar' : mode === 'percent' ? 'quotaDisplayPercent' : 'quotaDisplayOff')}
+                                   </label>
+                                 )
+                               })}
+                             </div>
+                             <p style={modelRateStyle}>{t('quotaSeamlessHint')}</p>
                              </div>
                          )}
                          <h4 style={sectionTitleStyle}>{t('accountHeading')}</h4>

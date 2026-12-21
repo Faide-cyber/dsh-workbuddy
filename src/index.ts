@@ -209,11 +209,13 @@ export interface Config {
    */
   allowedHosts?: string[]
   /**
-   * Whether a daily model limit on the selected account may hand the next
-   * request to a whitelisted account. Off by default: the switch changes which
+   * Whether a refusal on the selected account may hand the request (and later
+   * ones) to a whitelisted account. Off by default: the switch changes which
    * account a user's later requests go to, so it must be opted into.
    */
   autoSwitchOnLimit?: boolean
+  /** How the composer shows WorkBuddy quota: hidden, percent only, or the thin bar. */
+  quotaDisplay?: 'off' | 'percent' | 'bar'
 }
 
 export const Config: z<Config> = z.object({
@@ -239,6 +241,8 @@ export const Config: z<Config> = z.object({
     .description('Extra Host names for the plugin card when DSH Web is opened over LAN (empty = loopback only)'),
   autoSwitchOnLimit: z.boolean().default(false)
     .description('Switch to a whitelisted account when the selected one hits a daily model limit (off by default)'),
+  quotaDisplay: z.union([z.const('off'), z.const('percent'), z.const('bar')]).default('bar')
+    .description('How the composer shows WorkBuddy quota: off, percent, or the thin progress bar'),
 })
 
 /**
@@ -290,43 +294,80 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** This process's share of the refresh jitter; drawn once so every region agrees. */
   const catalogJitterMs = drawCatalogJitter()
-  /** Refusal kinds that hand the next request to a whitelisted account. */
-  const SWITCHABLE = new Set(['daily_model', 'model_busy', 'credits_exhausted'])
-  /**
-   * Record a refusal against the account that was on the wire, then — when the
-   * user opted in and the refusal is one a switch can fix (daily model limit,
-   * busy model, or exhausted credits) — hand the *next* request to a
-   * whitelisted account. A switch never touches a request already in flight:
-   * the shim resolves one credential per request.
-   */
+  /** Record a refusal against the account that was on the wire. */
   const observeLimit = (region: 'cn' | 'global') => (credential: Parameters<typeof client.fetchCredits>[0], model: string, limit: WorkBuddyLimitObservation): void => {
     const target = region === 'cn' ? cnStore : store
     target.observeLimit(credential, model, limit)
-    if (!SWITCHABLE.has(limit.kind) || current().autoSwitchOnLimit !== true) return
-    void (async () => {
-      const from = target.selectedId()
-      if (from === undefined) return
-      const to = await target.findBackupFor(model, Date.now(), limit.kind)
-      // Nothing to hand over to: keep the current account rather than rotate
-      // through accounts that are themselves out.
-      if (to === undefined) return
-      await target.select(to)
-      autoSwitch.last = { region, model, from, to, at: Date.now(), kind: limit.kind }
-      ctx.logger.info(`dsh-workbuddy: switched ${region} account after ${model} was refused (${limit.kind})`)
-      // The new account may see a different catalog; re-read it when possible so
-      // the picker matches what the next request will actually use.
-      try {
-        const credential = await target.resolve()
-        catalogFor(region).setUpstream(await client.fetchModels(credential))
-      } catch {
-        // A failed catalog read keeps the previous rows; selection still moved.
-      }
-      refreshModels()
-      void refreshCredits()
-    })().catch(error => { ctx.logger.warn('dsh-workbuddy: automatic account switch failed', error) })
   }
-  const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: observeLimit('global') })
-  const cnShim = createWorkBuddyShim({ store: cnStore, client, catalog: cnCatalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: observeLimit('cn') })
+
+  /**
+   * Pick the next whitelisted account that can take over the *same* request.
+   * Only used when the user opted into automatic switching; returns undefined
+   * when nothing else is signed in / whitelisted / healthy, so the shim returns
+   * the original refusal unchanged.
+   */
+  const resolveFailover = (region: 'cn' | 'global') => async (
+    model: string,
+    trigger: WorkBuddyLimitKind,
+    tried: readonly string[],
+  ): Promise<{ accountId: string; credential: WorkBuddyCredential } | undefined> => {
+    if (current().autoSwitchOnLimit !== true) return undefined
+    const target = region === 'cn' ? cnStore : store
+    const to = await target.findBackupFor(model, Date.now(), trigger, {
+      exclude: tried,
+      forSeamlessRetry: trigger !== 'credits_exhausted',
+    })
+    if (to === undefined) return undefined
+    try {
+      const credential = await target.resolveFor(to)
+      // A token that just rotated successfully proves the session is alive.
+      target.clearSessionDead(to)
+      return { accountId: to, credential }
+    } catch {
+      return undefined
+    }
+  }
+
+  /**
+   * A refused request was answered by a backup account. Make that account the
+   * active one so later requests go straight there, and give the card the one
+   * sentence it shows ("因 <model> 限额，已切到 <account>").
+   */
+  const onFailoverSuccess = (region: 'cn' | 'global') => async (
+    from: string | undefined,
+    to: string,
+    model: string,
+    trigger: WorkBuddyLimitKind,
+  ): Promise<void> => {
+    const target = region === 'cn' ? cnStore : store
+    autoSwitch.last = { region, model, from: from ?? to, to, at: Date.now(), kind: trigger }
+    await target.select(to)
+    ctx.logger.info(`dsh-workbuddy: seamless switch ${region} ${from ?? '?'} -> ${to} after ${model} was refused (${trigger})`)
+    // The new account may see a different catalog; re-read when possible.
+    try {
+      const credential = await target.resolve()
+      catalogFor(region).setUpstream(await client.fetchModels(credential))
+    } catch {
+      // A failed catalog read keeps the previous rows; selection still moved.
+    }
+    refreshModels()
+    void refreshCredits()
+  }
+
+  const shim = createWorkBuddyShim({
+    store, client, catalog, logger: ctx.logger,
+    onModelUnavailable: () => refreshModels(),
+    onLimitObserved: observeLimit('global'),
+    resolveFailover: resolveFailover('global'),
+    onFailoverSuccess: onFailoverSuccess('global'),
+  })
+  const cnShim = createWorkBuddyShim({
+    store: cnStore, client, catalog: cnCatalog, logger: ctx.logger,
+    onModelUnavailable: () => refreshModels(),
+    onLimitObserved: observeLimit('cn'),
+    resolveFailover: resolveFailover('cn'),
+    onFailoverSuccess: onFailoverSuccess('cn'),
+  })
   /**
    * Apply a card-driven config edit: in memory first, so the switch moves, then
    * to the file. A write failure propagates — the card renders it, and a silent
@@ -797,6 +838,7 @@ export function apply(ctx: Context, config: Config): void {
       refreshPolicy,
       autoCheckin,
       autoSwitchOnLimit: () => current().autoSwitchOnLimit === true,
+      quotaDisplay: () => current().quotaDisplay ?? 'bar',
       lastAutoSwitch: () => autoSwitch.last,
       catalogRefresh: reason => refreshCatalogNow(reason),
       probe: () => probeSection(),
@@ -904,6 +946,9 @@ export function apply(ctx: Context, config: Config): void {
       },
       setAutoSwitchOnLimit: async enabled => {
         await persistConfigPatch({ autoSwitchOnLimit: enabled })
+      },
+      setQuotaDisplay: async mode => {
+        await persistConfigPatch({ quotaDisplay: mode })
       },
        setCheckinEnabled: async (accountId, enabled) => {
         if (!(await cnStore.checkinSupported(accountId))) {

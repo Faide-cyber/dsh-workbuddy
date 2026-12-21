@@ -21,7 +21,7 @@ afterEach(async () => {
   server = undefined
   while (cleanup.length > 0) {
     const path = cleanup.pop()
-    if (path !== undefined) await rm(path, { recursive: true, force: true })
+    if (path !== undefined) await rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 20 })
   }
 })
 

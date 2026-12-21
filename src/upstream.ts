@@ -217,8 +217,11 @@ export function readLimitFacts(body: string): WorkBuddyLimitFacts | undefined {
   }
   if (code === 14003) {
     const policy = asRecord(data['retry_policy'])
-    const seconds = typeof policy?.['retry_after'] === 'number' ? policy['retry_after'] : undefined
-    return { kind: 'model_busy', code, ...seconds === undefined ? {} : { resetAt: Date.now() + seconds * 1000 } }
+    const stated = typeof policy?.['retry_after'] === 'number' ? policy['retry_after'] : undefined
+    // Upstream's own short-window cooldown is 30s; when the body omits it, that
+    // is the wait this refusal has always meant.
+    const seconds = stated === undefined ? 30 : stated
+    return { kind: 'model_busy', code, resetAt: Date.now() + seconds * 1000 }
   }
   if (code === 14012) {
     const quota = asRecord(data['quotaExceed'])

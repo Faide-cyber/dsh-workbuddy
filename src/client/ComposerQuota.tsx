@@ -12,7 +12,7 @@
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
-import { spendableCreditPackages } from '../display.ts'
+import { formatCountdown, spendableCreditPackages } from '../display.ts'
 import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_STATUS_PATH, type WorkBuddyComposerQuota, type WorkBuddyLimitKind } from '../status-paths.ts'
 import type { WorkBuddyPluginCardInjected } from './WorkBuddyPluginCard.tsx'
 import { openSettingsSection } from './settings-navigation.ts'
@@ -28,10 +28,14 @@ const STYLE = `
 .dsh-workbuddy-quota{display:inline-flex;align-items:center;gap:9px;flex:0 0 auto;height:28px;box-sizing:border-box;padding:0 5px;border:0;border-radius:6px;background:transparent;cursor:pointer;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:12px;line-height:20px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
 .dsh-workbuddy-quota:hover,.dsh-workbuddy-quota[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-workbuddy-quota-window{display:inline-flex;align-items:center;gap:5px;min-width:0;max-width:min(380px,55vw)}
+
 .dsh-workbuddy-quota-bar{display:block;width:40px;height:4px;border:0;border-radius:999px;overflow:hidden;background:var(--dsw-alias-border-l3);accent-color:var(--dsw-alias-label-secondary);-webkit-appearance:none;appearance:none}
 .dsh-workbuddy-quota-bar::-webkit-progress-bar{background:var(--dsw-alias-border-l3);border-radius:999px}
 .dsh-workbuddy-quota-bar::-webkit-progress-value{background:var(--dsw-alias-label-secondary);border-radius:999px}
 .dsh-workbuddy-quota-bar::-moz-progress-bar{background:var(--dsw-alias-label-secondary);border-radius:999px}
+.dsh-workbuddy-quota-count{display:flex;align-items:center;gap:8px;margin-top:5px;padding-top:5px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-secondary);white-space:nowrap}
+.dsh-workbuddy-quota-count progress{flex:none}
+.dsh-workbuddy-quota-pct{font-variant-numeric:tabular-nums}
 .dsh-workbuddy-quota-popover{position:fixed;z-index:1000;width:min(320px,calc(100vw - 24px));max-height:calc(100vh - 24px);overflow:auto;box-sizing:border-box;padding:8px 10px;margin:0;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:12px;line-height:20px;font-variant-numeric:tabular-nums;outline:none}
 .dsh-workbuddy-quota-row{display:flex;align-items:center;gap:10px;white-space:nowrap}
 .dsh-workbuddy-quota-row+.dsh-workbuddy-quota-row{margin-top:5px;padding-top:5px;border-top:1px solid var(--dsw-alias-border-l2)}
@@ -138,6 +142,7 @@ function QuotaControl({ region, model, t }: {
   const menuRef = useRef<HTMLDivElement>(null)
   const menuTrigger = useRef<HTMLButtonElement>(null)
   const menuId = useId()
+  const [now, setNow] = useState(() => Date.now())
 
   /** One control write; the quota read below repaints the result. */
   const control = async (body: unknown): Promise<void> => {
@@ -195,6 +200,15 @@ function QuotaControl({ region, model, t }: {
   }, [region, model])
 
   useEffect(() => () => window.clearTimeout(dismissTimer.current), [])
+
+  // Countdown for a recorded limit: ticks only while the popover shows one.
+  const hasReset = open && quota?.limit?.resetAt !== undefined
+  useEffect(() => {
+    if (!hasReset) return
+    setNow(Date.now())
+    const timer = window.setInterval(() => { setNow(Date.now()) }, 1_000)
+    return () => { window.clearInterval(timer) }
+  }, [hasReset])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -303,6 +317,27 @@ function QuotaControl({ region, model, t }: {
   const summary = quota?.unavailable ? t('quotaUnavailable') : credits === undefined
     ? t(quota !== undefined && quota.accountId === undefined ? 'signedOut' : 'quotaLoading')
     : total === undefined ? t('quotaUnlimited') : t('quotaRemaining', { credits: total.toLocaleString() })
+  // The bar's denominator is today's highest observed total; the numerator is
+  // the live spendable total. Without a mark (or when unlimited) the compact
+  // control falls back to the plain text.
+  const display = quota?.quotaDisplay ?? 'bar'
+  const highest = quota?.todayHighest !== undefined && quota.todayHighest > 0 ? quota.todayHighest : undefined
+  const ratio = total !== undefined && highest !== undefined ? Math.max(0, Math.min(1, total / highest)) : undefined
+  const ratioLabel = total !== undefined && highest !== undefined
+    ? t('quotaTodayRatio', { remaining: total.toLocaleString(), total: highest.toLocaleString() })
+    : summary
+  // A refused model with a known reset: the remaining window runs from the
+  // observation to the reset time.
+  const resetAt = limit?.resetAt
+  const observedAt = limit?.observedAt
+  const countdown = resetAt !== undefined && observedAt !== undefined && resetAt > now
+    ? {
+      remainingMs: resetAt - now,
+      spanMs: Math.max(1, resetAt - observedAt),
+    }
+    : undefined
+
+  if (display === 'off') return null
 
   return (
     <>
@@ -323,9 +358,11 @@ function QuotaControl({ region, model, t }: {
         }}
       >
         <span className="dsh-workbuddy-quota-window">
-          {plan === undefined
-            ? <span>{summary}</span>
-            : <progress className="dsh-workbuddy-quota-bar" max={plan.size} value={plan.remain} aria-label={summary} />}
+          {display === 'percent'
+            ? <span className="dsh-workbuddy-quota-pct">{ratio === undefined ? summary : `${Math.round(ratio * 100)}%`}</span>
+            : ratio === undefined
+              ? <span>{summary}</span>
+              : <progress className="dsh-workbuddy-quota-bar" max={1} value={ratio} aria-label={ratioLabel} title={ratioLabel} />}
         </span>
       </button>
       {open
@@ -340,7 +377,7 @@ function QuotaControl({ region, model, t }: {
             onMouseEnter={enter}
             onMouseLeave={leave}
           >
-            <QuotaRow label={t('quotaTotal')} value={summary} />
+            <QuotaRow label={t('quotaTotal')} value={ratio === undefined ? summary : ratioLabel} />
             {plan === undefined ? null : (
               <QuotaRow
                 label={t('creditBucketPlan')}
@@ -361,6 +398,12 @@ function QuotaControl({ region, model, t }: {
                 value={shortTime(limit.observedAt)}
                 {...limit.resetAt === undefined ? {} : { time: t('quotaRetryAt', { time: shortTime(limit.resetAt) }) }}
               />
+            )}
+            {countdown === undefined ? null : (
+              <div className="dsh-workbuddy-quota-count">
+                <progress className="dsh-workbuddy-quota-bar" max={countdown.spanMs} value={countdown.remainingMs} aria-hidden="true" />
+                <span>{t('quotaResetCountdown', { time: formatCountdown(countdown.remainingMs) })}</span>
+              </div>
             )}
             <div className="dsh-workbuddy-quota-actions">
               <span className="dsh-workbuddy-quota-switch">
