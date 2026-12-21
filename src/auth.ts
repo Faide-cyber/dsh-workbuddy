@@ -871,9 +871,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
                 credential,
                 ...note === undefined ? {} : { note },
                 checkinEnabled: wrapped['checkinEnabled'] === true,
-                // The whitelist flag is memory-only state the user may have just
-                // toggled; the file never carries it, so keep the live value.
-                backup: kept?.backup ?? false,
+                // The live in-memory value wins (a toggle just happened); the
+                // file carries the whitelist so it survives a restart.
+                backup: kept?.backup ?? wrapped['backup'] === true,
               })
           }
           if (typeof doc['selectedAccountId'] === 'string') this.selectedAccountId = doc['selectedAccountId']
@@ -1009,12 +1009,13 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     }))
   }
 
-  /** Mark one account as an automatic fallback; memory-only, like the whitelist it is. */
+  /** Mark one account as an automatic fallback and write the whitelist to disk. */
   async setBackup(accountId: string, backup: boolean): Promise<void> {
     const records = await this.readAccounts()
     const record = records.find(item => item.id === accountId)
     if (record === undefined) throw new Error('workbuddy-ai: account not found')
     record.backup = backup
+    await this.persist()
   }
 
   /** Whitelisted accounts, in storage order, excluding the selected one. */

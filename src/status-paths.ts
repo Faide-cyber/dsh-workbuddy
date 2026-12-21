@@ -92,7 +92,7 @@ export interface WorkBuddyComposerQuota {
   unavailable?: boolean
   limit?: WorkBuddyLimitObservation
   /** Every signed-in account of this region, so the popover can offer a switch. */
-  accounts?: readonly { id: string; label: string; selected: boolean }[]
+  accounts?: readonly { id: string; label: string; selected: boolean; backup?: boolean }[]
   /** Key for the switch and toggle writes this popover offers. */
   controlKey?: string
   autoSwitchOnLimit?: boolean

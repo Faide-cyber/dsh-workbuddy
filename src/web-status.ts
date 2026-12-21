@@ -328,6 +328,7 @@ export function workBuddyAiStatusHandler(
             id: account.id,
             label: account.note ?? account.nickname ?? account.id,
             selected: account.selected,
+            backup: account.backup,
           })),
           ...deps.controlKey === undefined ? {} : { controlKey: deps.controlKey },
           ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },

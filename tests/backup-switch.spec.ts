@@ -92,3 +92,17 @@ it('treats busy models and exhausted credits as switchable, and skips an account
   // After b's busy window passes it is available again.
   expect(await store.findBackupFor('m1', 35_000, 'model_busy')).toBe(b)
 })
+
+it('persists the whitelist across a restart', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-workbuddy-switch-'))
+  cleanup.push(dir)
+  const store = await storeIn(dir)
+  await store.importCredential(credential('a', 'token-a'))
+  await store.importCredential(credential('b', 'token-b'))
+  const ids = (await store.accounts()).map(account => account.id)
+  await store.setBackup(ids[1]!, true)
+  // A fresh store (as after a DSH restart) must still see the whitelist.
+  const restarted = await storeIn(dir)
+  expect((await restarted.accounts()).find(account => account.id === ids[1])?.backup).toBe(true)
+  expect((await restarted.accounts()).find(account => account.id === ids[0])?.backup).toBe(false)
+})

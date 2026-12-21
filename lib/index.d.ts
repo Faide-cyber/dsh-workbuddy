@@ -85,6 +85,7 @@ interface WorkBuddyComposerQuota {
     id: string;
     label: string;
     selected: boolean;
+    backup?: boolean;
   }[];
   /** Key for the switch and toggle writes this popover offers. */
   controlKey?: string;
@@ -581,7 +582,7 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private needsRefresh;
   private refreshAccount;
   accounts(): Promise<readonly WorkBuddyAccountSummary[]>;
-  /** Mark one account as an automatic fallback; memory-only, like the whitelist it is. */
+  /** Mark one account as an automatic fallback and write the whitelist to disk. */
   setBackup(accountId: string, backup: boolean): Promise<void>;
   /** Whitelisted accounts, in storage order, excluding the selected one. */
   backupCandidates(): Promise<readonly string[]>;
