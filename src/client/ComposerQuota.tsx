@@ -13,7 +13,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { ReactElement } from 'react'
 import { spendableCreditPackages } from '../display.ts'
-import { WORKBUDDY_STATUS_PATH, type WorkBuddyComposerQuota } from '../status-paths.ts'
+import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_STATUS_PATH, type WorkBuddyComposerQuota, type WorkBuddyLimitKind } from '../status-paths.ts'
 import type { WorkBuddyPluginCardInjected } from './WorkBuddyPluginCard.tsx'
 import { openSettingsSection } from './settings-navigation.ts'
 
@@ -39,6 +39,16 @@ const STYLE = `
 .dsh-workbuddy-quota-link{display:block;width:100%;margin-top:8px;padding:8px 0 0;border:0;border-top:1px solid var(--dsw-alias-border-l2);background:transparent;color:var(--dsw-alias-label-link,var(--dsw-alias-label-primary));font:inherit;text-align:start;cursor:pointer}
 .dsh-workbuddy-quota-link:hover{text-decoration:underline}
 .dsh-workbuddy-quota-link:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:3px;border-radius:2px}
+.dsh-workbuddy-quota-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2)}
+.dsh-workbuddy-quota-switch{display:flex;align-items:center;gap:4px;min-width:0}
+.dsh-workbuddy-quota-select{flex:0 1 auto;min-width:0;max-width:150px;height:24px;padding:0 4px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2,transparent);color:inherit;font:inherit;cursor:pointer}
+.dsh-workbuddy-quota-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dsh-workbuddy-quota-icon:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh-workbuddy-quota-icon:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
+.dsh-workbuddy-quota-toggle{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--dsw-alias-label-secondary)}
+.dsh-workbuddy-quota-toggle input{accent-color:var(--dsw-alias-brand-primary, #4b8cff);color-scheme:dark}
+.dsh-workbuddy-quota-hint{margin:2px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
+.dsh-workbuddy-quota-note{margin-top:6px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}
 `
 
 /** One pack or limit row: label, value, and an optional single-line timestamp. */
@@ -50,6 +60,25 @@ function QuotaRow(props: { label: string; value: string; time?: string }): React
       {props.time === undefined ? null : <span className="dsh-workbuddy-quota-time">{props.time}</span>}
     </div>
   )
+}
+
+/** The gear that opens Settings on the WorkBuddy section, drawn inline. */
+function SettingsIcon(): ReactElement {
+  return (
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <path d="M8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Zm0 4a1.4 1.4 0 1 1 0-2.8 1.4 1.4 0 0 1 0 2.8Z" fill="currentColor" />
+      <path d="M6.9 1h2.2l.3 1.6c.4.1.8.3 1.1.6l1.5-.8 1.6 1.6-.8 1.5c.3.3.5.7.6 1.1l1.6.3v2.2l-1.6.3c-.1.4-.3.8-.6 1.1l.8 1.5-1.6 1.6-1.5-.8c-.3.3-.7.5-1.1.6L9.1 15H6.9l-.3-1.6a3.5 3.5 0 0 1-1.1-.6l-1.5.8-1.6-1.6.8-1.5a3.5 3.5 0 0 1-.6-1.1L1 8.1V5.9l1.6-.3c.1-.4.3-.8.6-1.1l-.8-1.5L4 1.4l1.5.8c.3-.3.7-.5 1.1-.6L6.9 1Zm.2 1.2-.3 1.3-.5.2c-.4.1-.8.3-1.1.7l-.4.4-1.2-.7-.5.5.7 1.2-.4.4c-.4.3-.6.7-.7 1.1l-.2.5-1.3.3v.6l1.3.3.2.5c.1.4.3.8.7 1.1l.4.4-.7 1.2.5.5 1.2-.7.4.4c.3.4.7.6 1.1.7l.5.2.3 1.3h.6l.3-1.3.5-.2c.4-.1.8-.3 1.1-.7l.4-.4 1.2.7.5-.5-.7-1.2.4-.4c.4-.3.6-.7.7-1.1l.2-.5 1.3-.3v-.6l-1.3-.3-.2-.5a2.5 2.5 0 0 0-.7-1.1l-.4-.4.7-1.2-.5-.5-1.2.7-.4-.4a2.5 2.5 0 0 0-1.1-.7l-.5-.2L7.6 2.2h-.5Z" fill="currentColor" />
+    </svg>
+  )
+}
+
+/** One refusal's label; `daily_model` is the only kind an automatic switch acts on. */
+function limitLabel(kind: WorkBuddyLimitKind, t: WorkBuddyPluginCardInjected['t']): string {
+  if (kind === 'daily_model') return t('quotaDailyShort')
+  if (kind === 'model_busy') return t('quotaBusyShort')
+  if (kind === 'cycle_quota') return t('quotaCycleShort')
+  if (kind === 'credits_exhausted') return t('quotaCreditsShort')
+  return t('quotaUnknownShort')
 }
 
 /** `12/21 19:27`: short enough to keep a row on one line. */
@@ -79,6 +108,29 @@ function QuotaControl({ region, model, t }: {
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   const panelId = useId()
+  const [busy, setBusy] = useState(false)
+  const [notice, setNotice] = useState<string | undefined>(undefined)
+
+  /** One control write; the quota read below repaints the result. */
+  const control = async (body: unknown): Promise<void> => {
+    const key = quota?.controlKey
+    if (key === undefined) return
+    setBusy(true)
+    setNotice(undefined)
+    try {
+      const response = await fetch(WORKBUDDY_CONTROL_PATH, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', [WORKBUDDY_CONTROL_KEY_HEADER]: key },
+        body: JSON.stringify(body),
+      })
+      if (!response.ok) setNotice(t('quotaSwitchFailed', { message: `HTTP ${response.status}` }))
+      else window.dispatchEvent(new Event('dsh-workbuddy:accounts-changed'))
+    } catch (error: unknown) {
+      setNotice(t('quotaSwitchFailed', { message: error instanceof Error ? error.message : String(error) }))
+    } finally {
+      setBusy(false)
+    }
+  }
 
   useEffect(() => {
     if (document.getElementById(STYLE_ID) !== null) return
@@ -204,10 +256,9 @@ function QuotaControl({ region, model, t }: {
         }}
       >
         <span className="dsh-workbuddy-quota-window">
-          <span>{summary}</span>
-          {plan === undefined ? null : (
-            <progress className="dsh-workbuddy-quota-bar" max={plan.size} value={plan.remain} aria-hidden="true" />
-          )}
+          {plan === undefined
+            ? <span>{summary}</span>
+            : <progress className="dsh-workbuddy-quota-bar" max={plan.size} value={plan.remain} aria-label={summary} />}
         </span>
       </button>
       {open
@@ -239,39 +290,83 @@ function QuotaControl({ region, model, t }: {
             )}
             {limit === undefined ? null : (
               <QuotaRow
-                label={t(limit.kind === 'hard_credit' ? 'quotaExhaustedShort' : 'quotaRateLimitedShort')}
+                label={limitLabel(limit.kind, t)}
                 value={shortTime(limit.observedAt)}
-                {...limit.kind === 'hard_credit' || limit.retryAt === undefined ? {} : { time: t('quotaRetryAt', { time: shortTime(limit.retryAt) }) }}
+                {...limit.resetAt === undefined ? {} : { time: t('quotaRetryAt', { time: shortTime(limit.resetAt) }) }}
               />
             )}
-            <button
-              type="button"
-              className="dsh-workbuddy-quota-link"
-              onClick={() => {
-                dismiss()
-                openSettingsSection({
-                  lookups: {
-                    trigger: () => {
-                      const element = document.querySelector<HTMLButtonElement>('[data-slot="sidebar.settings"] button')
-                      return element === null ? undefined : { label: element.textContent?.trim() ?? '', click: () => { element.click() }, get expanded() { return element.getAttribute('aria-expanded') === 'true' } }
-                    },
-                    menuEntry: () => {
-                      const element = document.querySelector<HTMLButtonElement>('[role="menu"] button[role="menuitem"]:not([aria-haspopup])')
-                      return element === null ? undefined : { label: element.textContent?.trim() ?? '', click: () => { element.click() } }
-                    },
-                    panelRows: () => [...document.querySelectorAll<HTMLButtonElement>('[data-shortcut-modal="settings"] nav button')]
-                      .map(element => ({ label: element.textContent?.trim() ?? '', click: () => { element.click() } })),
-                  },
-                  navLabel: t('nav'),
-                  clock: {
-                    schedule: (run, delay) => window.setInterval(run, delay),
-                    cancel: handle => { window.clearInterval(handle) },
-                  },
-                })
-              }}
-            >
-              {t('quotaSettings')}
-            </button>
+            <div className="dsh-workbuddy-quota-actions">
+              <span className="dsh-workbuddy-quota-switch">
+                <select
+                  className="dsh-workbuddy-quota-select"
+                  aria-label={t('quotaSwitchAccount')}
+                  value={quota?.accountId ?? ''}
+                  disabled={busy || (quota?.accounts?.length ?? 0) < 2}
+                  onChange={event => {
+                    const accountId = event.currentTarget.value
+                    if (accountId !== '' && accountId !== quota?.accountId) {
+                      void control({ action: 'selectAccount', region, accountId })
+                    }
+                  }}
+                >
+                  {(quota?.accounts ?? []).map(account => (
+                    <option key={account.id} value={account.id}>
+                      {account.label}{account.selected ? ` · ${t('quotaCurrent')}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="dsh-workbuddy-quota-icon"
+                  aria-label={t('quotaSettings')}
+                  title={t('quotaSettings')}
+                  onClick={() => {
+                    dismiss()
+                    openSettingsSection({
+                      lookups: {
+                        trigger: () => {
+                          const element = document.querySelector<HTMLButtonElement>('[data-slot="sidebar.settings"] button')
+                          return element === null ? undefined : { label: element.textContent?.trim() ?? '', click: () => { element.click() }, get expanded() { return element.getAttribute('aria-expanded') === 'true' } }
+                        },
+                        menuEntry: () => {
+                          const element = document.querySelector<HTMLButtonElement>('[role="menu"] button[role="menuitem"]:not([aria-haspopup])')
+                          return element === null ? undefined : { label: element.textContent?.trim() ?? '', click: () => { element.click() } }
+                        },
+                        panelRows: () => [...document.querySelectorAll<HTMLButtonElement>('[data-shortcut-modal="settings"] nav button')]
+                          .map(element => ({ label: element.textContent?.trim() ?? '', click: () => { element.click() } })),
+                      },
+                      navLabel: t('nav'),
+                      clock: {
+                        schedule: (run, delay) => window.setInterval(run, delay),
+                        cancel: handle => { window.clearInterval(handle) },
+                      },
+                    })
+                  }}
+                >
+                  <SettingsIcon />
+                </button>
+              </span>
+            </div>
+            {(quota?.accounts?.length ?? 0) < 2 ? <p className="dsh-workbuddy-quota-hint">{t('quotaNoOtherAccount')}</p> : null}
+            <label className="dsh-workbuddy-quota-toggle">
+              <input
+                type="checkbox"
+                checked={quota?.autoSwitchOnLimit === true}
+                disabled={busy || quota?.controlKey === undefined}
+                onChange={event => { void control({ action: 'setAutoSwitchOnLimit', enabled: event.currentTarget.checked }) }}
+              />
+              <span>{t('quotaAutoSwitch')}</span>
+            </label>
+            <p className="dsh-workbuddy-quota-hint">{t('quotaAutoSwitchHint')}</p>
+            {quota?.lastAutoSwitch === undefined ? null : (
+              <p className="dsh-workbuddy-quota-note">
+                {t('quotaAutoSwitched', {
+                  model: quota.lastAutoSwitch.model,
+                  account: quota.accounts?.find(account => account.id === quota.lastAutoSwitch?.to)?.label ?? quota.lastAutoSwitch.to,
+                })}
+              </p>
+            )}
+            {notice === undefined ? null : <p className="dsh-workbuddy-quota-note">{notice}</p>}
           </div>
         )
         : null}

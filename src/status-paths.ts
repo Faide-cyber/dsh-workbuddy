@@ -91,6 +91,12 @@ export interface WorkBuddyComposerQuota {
   credits?: WorkBuddyWebCredits
   unavailable?: boolean
   limit?: WorkBuddyLimitObservation
+  /** Every signed-in account of this region, so the popover can offer a switch. */
+  accounts?: readonly { id: string; label: string; selected: boolean }[]
+  /** Key for the switch and toggle writes this popover offers. */
+  controlKey?: string
+  autoSwitchOnLimit?: boolean
+  lastAutoSwitch?: { model: string; from: string; to: string; at: number }
 }
 
 /** One account's recorded limits, for the read-only per-account view. */
@@ -238,6 +244,8 @@ export type WorkBuddyWebStatus =
     autoCheckin?: boolean
     /** Whether a daily model limit may hand the next request to a whitelisted account. */
     autoSwitchOnLimit?: boolean
+    /** The most recent automatic hand-over, so the card can explain the selection. */
+    lastAutoSwitch?: { region: 'cn' | 'global'; model: string; from: string; to: string; at: number }
   }
   | { status: 'error'; message: string }
 

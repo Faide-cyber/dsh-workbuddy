@@ -784,6 +784,7 @@ export function apply(ctx: Context, config: Config): void {
       refreshPolicy,
       autoCheckin,
       autoSwitchOnLimit: () => current().autoSwitchOnLimit === true,
+      lastAutoSwitch: () => autoSwitch.last,
       catalogRefresh: reason => refreshCatalogNow(reason),
       probe: () => probeSection(),
       controlKey,

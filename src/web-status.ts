@@ -260,7 +260,7 @@ export async function workBuddyAiWebStatus(
     refreshPolicy: policy,
     autoCheckin: deps.autoCheckin?.() ?? false,
     ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },
-    ...deps.lastAutoSwitch?.() === undefined ? {} : { lastAutoSwitch: deps.lastAutoSwitch!() },
+    ...deps.lastAutoSwitch === undefined || deps.lastAutoSwitch() === undefined ? {} : { lastAutoSwitch: deps.lastAutoSwitch()! },
     // Probe state rides the signed-in document so the card can render the
     // consent switch and results without a second request. The control key
     // travels with it: this response already passed the loopback guard, and the
@@ -314,7 +314,25 @@ export function workBuddyAiStatusHandler(
           json(res, 400, { error: 'invalid quota request' })
           return
         }
-        json(res, 200, await deps.regions?.[region]?.store.composerQuota(model) ?? {})
+        const store = deps.regions?.[region]?.store
+        if (store === undefined) {
+          json(res, 200, {})
+          return
+        }
+        const quota = await store.composerQuota(model)
+        const rows = await store.accounts()
+        const lastAutoSwitch = deps.lastAutoSwitch?.()
+        json(res, 200, {
+          ...quota,
+          accounts: rows.map(account => ({
+            id: account.id,
+            label: account.note ?? account.nickname ?? account.id,
+            selected: account.selected,
+          })),
+          ...deps.controlKey === undefined ? {} : { controlKey: deps.controlKey },
+          ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },
+          ...lastAutoSwitch === undefined || lastAutoSwitch.region !== region ? {} : { lastAutoSwitch },
+        })
         return
       }
       if (forceCredits && deps.catalogRefresh !== undefined) {

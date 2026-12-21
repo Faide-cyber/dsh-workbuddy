@@ -1141,6 +1141,29 @@ export function WorkBuddyPluginCard(props: WorkBuddyPluginCardProps): ReactEleme
                                         </div>
                                       : null}
                                     {account.credits === undefined ? null : <span style={modelRateStyle}>{t('creditsTotal', { total: formatCount(account.credits.total) })}</span>}
+                                    <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
+                                      <Switch
+                                        checked={account.backup === true}
+                                        label={t('quotaBackupAccount')}
+                                        disabled={busy || controlKey === undefined}
+                                        onChange={enabled => { void runControl({ action: 'setAccountBackup', region: cardRegion, accountId: account.id, backup: enabled }) }}
+                                      />
+                                      <span>{t('quotaBackupAccount')}</span>
+                                    </label>
+                                    {(account.limits?.length ?? 0) === 0
+                                      ? null
+                                      : (
+                                        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                                          <span style={accountMetaStyle}>{t('quotaLimitsHeading')}</span>
+                                          {(account.limits ?? []).map(limit => (
+                                            <span key={limit.model} style={quotaLabelStyle}>
+                                              <span>{limit.model}</span>
+                                              <span>{limit.kind === 'daily_model' ? t('quotaDailyShort') : limit.kind === 'model_busy' ? t('quotaBusyShort') : limit.kind === 'cycle_quota' ? t('quotaCycleShort') : limit.kind === 'credits_exhausted' ? t('quotaCreditsShort') : t('quotaUnknownShort')}</span>
+                                              <span style={accountMetaStyle}>{limit.resetAt === undefined ? formatTime(limit.observedAt) : `${formatTime(limit.observedAt)} → ${formatTime(limit.resetAt)}`}</span>
+                                            </span>
+                                          ))}
+                                        </div>
+                                      )}
                                     {connectivityFeedback[`${cardRegion}:${account.id}`] === undefined
                                       ? null
                                       : <span role="status" aria-live="polite" style={{ ...connectivityStyle, color: connectivityFeedback[`${cardRegion}:${account.id}`]!.state === 'error' ? 'var(--dsw-alias-state-error-primary)' : connectivityFeedback[`${cardRegion}:${account.id}`]!.state === 'ok' ? 'var(--dsw-alias-state-success-primary)' : 'var(--dsw-alias-label-secondary)' }}>

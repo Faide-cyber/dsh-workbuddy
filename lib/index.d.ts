@@ -58,16 +58,43 @@ interface WorkBuddyWebCredits {
   total: number;
   accounts: readonly WorkBuddyWebCreditAccount[];
 }
+/**
+ * Why the upstream refused one model for one account.
+ *
+ * Only `daily_model` is worth routing around: the model itself is spent until
+ * the reset. `model_busy` clears in seconds, `cycle_quota` and
+ * `credits_exhausted` are about the account rather than the model, and
+ * `unknown` means the body carried no recognisable business code.
+ */
+type WorkBuddyLimitKind = 'daily_model' | 'model_busy' | 'cycle_quota' | 'credits_exhausted' | 'unknown';
 interface WorkBuddyLimitObservation {
-  kind: 'hard_credit' | 'soft_rate';
+  kind: WorkBuddyLimitKind;
   observedAt: number;
-  retryAt?: number;
+  /** Epoch ms the limit lifts, when the upstream named one. */
+  resetAt?: number;
+  /** Upstream business code, e.g. `6004`. */
+  code?: number;
 }
 interface WorkBuddyComposerQuota {
   accountId?: string;
   credits?: WorkBuddyWebCredits;
   unavailable?: boolean;
   limit?: WorkBuddyLimitObservation;
+  /** Every signed-in account of this region, so the popover can offer a switch. */
+  accounts?: readonly {
+    id: string;
+    label: string;
+    selected: boolean;
+  }[];
+  /** Key for the switch and toggle writes this popover offers. */
+  controlKey?: string;
+  autoSwitchOnLimit?: boolean;
+  lastAutoSwitch?: {
+    model: string;
+    from: string;
+    to: string;
+    at: number;
+  };
 }
 /** Billing convenience facts for one model, rendered as card badges. */
 interface WorkBuddyWebModelBadge {
@@ -120,6 +147,12 @@ interface WorkBuddyWebAccount {
   expiresAt?: number;
   selected: boolean;
   checkinEnabled?: boolean;
+  /** Marked as an automatic fallback when this account hits a daily model limit. */
+  backup?: boolean;
+  /** Models the upstream refused for this account, newest observation first. */
+  limits?: readonly (WorkBuddyLimitObservation & {
+    model: string;
+  })[];
   /** Today's check-in state for this account; absent when it was never read. */
   checkin?: {
     todayCheckedIn?: boolean;
@@ -221,6 +254,16 @@ type WorkBuddyWebStatus = {
     inactiveMinutes: number;
   };
   autoCheckin?: boolean;
+  /** Whether a daily model limit may hand the next request to a whitelisted account. */
+  autoSwitchOnLimit?: boolean;
+  /** The most recent automatic hand-over, so the card can explain the selection. */
+  lastAutoSwitch?: {
+    region: 'cn' | 'global';
+    model: string;
+    from: string;
+    to: string;
+    at: number;
+  };
 } | {
   status: 'error';
   message: string;
@@ -301,6 +344,14 @@ type WorkBuddyControlAction = {
   action: 'importAccounts';
   region: 'cn' | 'global';
   document: string;
+} | {
+  action: 'setAccountBackup';
+  region: 'cn' | 'global';
+  accountId: string;
+  backup: boolean;
+} | {
+  action: 'setAutoSwitchOnLimit';
+  enabled: boolean;
 };
 //#endregion
 //#region src/auth.d.ts
@@ -337,6 +388,8 @@ interface WorkBuddyStoreOptions {
   ownPath?: string;
   /** Region used by the account-aware store; the legacy store defaults global. */
   region?: WorkBuddyRegion;
+  /** Explicit limit-file path, defaulting to `<ownPath>.limits.json`. */
+  limitsPath?: string;
   /** Performs the upstream token refresh. */
   refresh: (credential: WorkBuddyCredential) => Promise<WorkBuddyRefreshOutcome>;
   /** Refresh this long before actual expiry; default five minutes. */
@@ -468,6 +521,8 @@ interface WorkBuddyAccountSummary {
   expiresAtMs: number;
   selected: boolean;
   checkinEnabled: boolean;
+  /** Marked as an automatic fallback for this region's daily model limits. */
+  backup: boolean;
 }
 interface WorkBuddyCreditSnapshot {
   credits?: WorkBuddyCredits;
@@ -492,6 +547,9 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private creditSnapshots;
   private creditInflight;
   private modelLimits;
+  /** Lazily loaded from disk on first use, then kept in memory and written back. */
+  private limitsLoaded;
+  private limitsPathOverride;
   /**
    * Accounts whose Keycloak session the upstream revoked.
    *
@@ -521,6 +579,19 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private needsRefresh;
   private refreshAccount;
   accounts(): Promise<readonly WorkBuddyAccountSummary[]>;
+  /** Mark one account as an automatic fallback; memory-only, like the whitelist it is. */
+  setBackup(accountId: string, backup: boolean): Promise<void>;
+  /** Whitelisted accounts, in storage order, excluding the selected one. */
+  backupCandidates(): Promise<readonly string[]>;
+  /**
+   * The first whitelisted account that is not currently out of `model`.
+   *
+   * An account counts as available only when it has no record for the model, or
+   * when the record names a reset that has already passed. A record without a
+   * reset time is treated as still limited: switching onto an account that is
+   * itself exhausted only turns one failure into another.
+   */
+  findBackupFor(model: string, now: number): Promise<string | undefined>;
   /** Fill missing editions from the upstream's official account profile once. */
   refreshAccountEditions(fetchEdition: (credential: WorkBuddyCredential) => Promise<WorkBuddyAccountEdition | undefined>): Promise<void>;
   current(): Promise<WorkBuddyCredential | undefined>;
@@ -535,8 +606,25 @@ declare class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   }): Promise<ReadonlyMap<string, WorkBuddyCreditSnapshot>>;
   creditSnapshot(accountId: string): WorkBuddyCreditSnapshot | undefined;
   observeLimit(credential: WorkBuddyCredential, model: string, limit: WorkBuddyLimitObservation): void;
+  /** Load the recorded limits once; a missing file simply yields none. */
+  private ensureLimits;
+  private limitPath;
+  private persistLimits;
   composerQuota(model: string): Promise<WorkBuddyComposerQuota>;
+  /** Every recorded limit for one account, newest model first; never throws. */
+  limitsFor(accountId: string): Promise<readonly (WorkBuddyLimitObservation & {
+    model: string;
+  })[]>;
+  /** Whether this account is still out of `model`, per the recorded observation. */
+  isLimited(accountId: string, model: string, now: number): Promise<boolean>;
   private invalidateAccountCredits;
+  /**
+   * Drop one account's limits and write the rest back.
+   *
+   * The file must be read first: writing a not-yet-loaded map would replace
+   * every other account's recorded limits with an empty document.
+   */
+  private dropLimits;
   /** The reason this account's session was revoked, or undefined while it lives. */
   sessionDeadReason(accountId: string): string | undefined;
   /** Record a revoked session so background reads stop asking for it. */
@@ -726,7 +814,23 @@ type WorkBuddyChatResult = {
   kind: UpstreamErrorKind;
   message: string;
   retryAt?: number;
+  limit?: WorkBuddyLimitFacts;
 };
+/**
+ * What one upstream refusal actually said, beyond its HTTP status.
+ *
+ * `daily_model` is the only kind a user may want to route around: the model
+ * itself is spent until `resetAt`. The others are either too short to matter
+ * (`model_busy`), about the account rather than the model (`cycle_quota`,
+ * `credits_exhausted`), or unexplained (`unknown`).
+ */
+interface WorkBuddyLimitFacts {
+  kind: 'daily_model' | 'model_busy' | 'cycle_quota' | 'credits_exhausted' | 'unknown';
+  /** Upstream business code, e.g. `6004`; absent when the body carried none. */
+  code?: number;
+  /** Epoch ms the limit lifts, when the upstream named one. */
+  resetAt?: number;
+}
 declare function normalizeCredits(credits: string | undefined): string | undefined;
 /**
  * Whether a credits multiplier means "free".
@@ -1162,9 +1266,10 @@ interface WorkBuddyShimOptions {
    */
   onModelUnavailable?: (id: string) => void;
   onLimitObserved?: (credential: Awaited<ReturnType<WorkBuddyCredentialStoreLike['resolve']>>, model: string, limit: {
-    kind: 'hard_credit' | 'soft_rate';
+    kind: WorkBuddyLimitKind;
     observedAt: number;
-    retryAt?: number;
+    resetAt?: number;
+    code?: number;
   }) => void;
   logger?: ShimLogger;
 }
@@ -1501,6 +1606,12 @@ interface Config {
    * card on loopback only. Never put LAN names into the loopback set.
    */
   allowedHosts?: string[];
+  /**
+   * Whether a daily model limit on the selected account may hand the next
+   * request to a whitelisted account. Off by default: the switch changes which
+   * account a user's later requests go to, so it must be opted into.
+   */
+  autoSwitchOnLimit?: boolean;
 }
 declare const Config: z<Config>;
 /**
