@@ -41,7 +41,7 @@ export interface WorkBuddyStatusRouteOptions {
   /** Whether a daily model limit may hand the next request to a whitelisted account. */
   autoSwitchOnLimit?: () => boolean
   /** The most recent automatic hand-over, so the card can explain the selection. */
-  lastAutoSwitch?: () => { region: 'cn' | 'global'; model: string; from: string; to: string; at: number } | undefined
+  lastAutoSwitch?: () => { region: 'cn' | 'global'; model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind } | undefined
   /**
    * Re-read both regions' model catalogs. Called before the forced credit read
    * when the card's 刷新 button asks: a manual refresh that left the model list on

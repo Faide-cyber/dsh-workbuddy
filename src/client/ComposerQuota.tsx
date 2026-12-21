@@ -16,6 +16,7 @@ import { spendableCreditPackages } from '../display.ts'
 import { WORKBUDDY_CONTROL_KEY_HEADER, WORKBUDDY_CONTROL_PATH, WORKBUDDY_STATUS_PATH, type WorkBuddyComposerQuota, type WorkBuddyLimitKind } from '../status-paths.ts'
 import type { WorkBuddyPluginCardInjected } from './WorkBuddyPluginCard.tsx'
 import { openSettingsSection } from './settings-navigation.ts'
+import { Switch } from '@deepseek-ai/dsh-client-ui-primitives'
 
 export interface ModelDirectory {
   subscribe(listener: () => void): () => void
@@ -40,13 +41,25 @@ const STYLE = `
 .dsh-workbuddy-quota-link:hover{text-decoration:underline}
 .dsh-workbuddy-quota-link:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:3px;border-radius:2px}
 .dsh-workbuddy-quota-actions{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--dsw-alias-border-l2)}
-.dsh-workbuddy-quota-switch{display:flex;align-items:center;gap:4px;min-width:0}
-.dsh-workbuddy-quota-select{flex:0 1 auto;min-width:0;max-width:150px;height:24px;padding:0 4px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-layer-2,transparent);color:inherit;font:inherit;cursor:pointer}
-.dsh-workbuddy-quota-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:24px;height:24px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
+.dsh-workbuddy-quota-switch{display:flex;align-items:center;gap:6px;min-width:0}
+.dsh-workbuddy-quota-trigger{display:inline-flex;align-items:center;gap:6px;height:24px;max-width:170px;box-sizing:border-box;padding:0 8px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;cursor:pointer}
+.dsh-workbuddy-quota-trigger:hover,.dsh-workbuddy-quota-trigger[aria-expanded=true]{background:var(--dsw-alias-interactive-bg-hover);color:var(--dsw-alias-label-primary)}
+.dsh-workbuddy-quota-trigger:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
+.dsh-workbuddy-quota-trigger-label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-workbuddy-quota-chevron{flex:none;display:inline-flex;color:var(--dsw-alias-label-tertiary)}
+.dsh-workbuddy-quota-menu{position:fixed;z-index:1001;min-width:200px;max-width:280px;box-sizing:border-box;padding:4px;border:1px solid var(--dsw-alias-border-l2);border-radius:9px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:0 4px 16px #0002;font-size:13px;line-height:20px;outline:none}
+.dsh-workbuddy-quota-menu-head{padding:6px 8px 4px;font-size:11px;color:var(--dsw-alias-label-tertiary)}
+.dsh-workbuddy-quota-account{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;box-sizing:border-box;padding:7px 8px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-primary);font:inherit;text-align:start;cursor:pointer}
+.dsh-workbuddy-quota-account:hover{background:var(--dsw-alias-interactive-bg-hover)}
+.dsh-workbuddy-quota-account[aria-current=true]{font-weight:600}
+.dsh-workbuddy-quota-account:disabled{cursor:default;opacity:.6}
+.dsh-workbuddy-quota-account-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dsh-workbuddy-quota-account-meta{flex:none;font-size:11px;font-weight:400;color:var(--dsw-alias-label-tertiary)}
+.dsh-workbuddy-quota-icon{flex:none;display:inline-flex;align-items:center;justify-content:center;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-secondary);cursor:pointer}
 .dsh-workbuddy-quota-icon:hover{background:var(--dsw-alias-interactive-bg-hover)}
 .dsh-workbuddy-quota-icon:focus-visible{outline:2px solid var(--dsw-alias-border-l3);outline-offset:2px}
-.dsh-workbuddy-quota-toggle{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--dsw-alias-label-secondary)}
-.dsh-workbuddy-quota-toggle input{accent-color:var(--dsw-alias-brand-primary, #4b8cff);color-scheme:dark}
+.dsh-workbuddy-quota-toggle{display:flex;align-items:center;gap:8px;margin-top:6px;color:var(--dsw-alias-label-secondary);font-size:12px}
+.dsh-workbuddy-quota-pre{flex:none;display:inline-flex;align-items:center;color:var(--dsw-alias-label-secondary)}
 .dsh-workbuddy-quota-hint{margin:2px 0 0;color:var(--dsw-alias-label-tertiary);font-size:11px;line-height:16px}
 .dsh-workbuddy-quota-note{margin-top:6px;padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2);color:var(--dsw-alias-label-tertiary)}
 `
@@ -62,12 +75,21 @@ function QuotaRow(props: { label: string; value: string; time?: string }): React
   )
 }
 
-/** The gear that opens Settings on the WorkBuddy section, drawn inline. */
+/** The sidebar's own `settings-outline` glyph: rounded stroke, currentColor. */
 function SettingsIcon(): ReactElement {
   return (
-    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M8 5.4a2.6 2.6 0 1 0 0 5.2 2.6 2.6 0 0 0 0-5.2Zm0 4a1.4 1.4 0 1 1 0-2.8 1.4 1.4 0 0 1 0 2.8Z" fill="currentColor" />
-      <path d="M6.9 1h2.2l.3 1.6c.4.1.8.3 1.1.6l1.5-.8 1.6 1.6-.8 1.5c.3.3.5.7.6 1.1l1.6.3v2.2l-1.6.3c-.1.4-.3.8-.6 1.1l.8 1.5-1.6 1.6-1.5-.8c-.3.3-.7.5-1.1.6L9.1 15H6.9l-.3-1.6a3.5 3.5 0 0 1-1.1-.6l-1.5.8-1.6-1.6.8-1.5a3.5 3.5 0 0 1-.6-1.1L1 8.1V5.9l1.6-.3c.1-.4.3-.8.6-1.1l-.8-1.5L4 1.4l1.5.8c.3-.3.7-.5 1.1-.6L6.9 1Zm.2 1.2-.3 1.3-.5.2c-.4.1-.8.3-1.1.7l-.4.4-1.2-.7-.5.5.7 1.2-.4.4c-.4.3-.6.7-.7 1.1l-.2.5-1.3.3v.6l1.3.3.2.5c.1.4.3.8.7 1.1l.4.4-.7 1.2.5.5 1.2-.7.4.4c.3.4.7.6 1.1.7l.5.2.3 1.3h.6l.3-1.3.5-.2c.4-.1.8-.3 1.1-.7l.4-.4 1.2.7.5-.5-.7-1.2.4-.4c.4-.3.6-.7.7-1.1l.2-.5 1.3-.3v-.6l-1.3-.3-.2-.5a2.5 2.5 0 0 0-.7-1.1l-.4-.4.7-1.2-.5-.5-1.2.7-.4-.4a2.5 2.5 0 0 0-1.1-.7l-.5-.2L7.6 2.2h-.5Z" fill="currentColor" />
+    <svg width="16" height="16" viewBox=".5 .5 15 15" fill="none" aria-hidden="true">
+      <path vectorEffect="non-scaling-stroke" strokeWidth={1.5} stroke="currentColor" d="M8 9.75012C8.9665 9.75012 9.75 8.96662 9.75 8.00012C9.75 7.03362 8.9665 6.25012 8 6.25012C7.0335 6.25012 6.25 7.03362 6.25 8.00012C6.25 8.96662 7.0335 9.75012 8 9.75012Z" />
+      <path vectorEffect="non-scaling-stroke" strokeWidth={1.5} stroke="currentColor" strokeMiterlimit={10} d="M13.0107 7.79377C12.9505 7.89401 12.9205 7.94413 12.9205 7.99951C12.9205 8.0549 12.9505 8.10502 13.0106 8.20528L13.9849 9.83006C14.045 9.93029 14.0751 9.9804 14.0751 10.0358C14.0751 10.0911 14.045 10.1413 13.9849 10.2415L13.0037 11.8777C12.9468 11.9726 12.9184 12.0201 12.8725 12.0461C12.8267 12.072 12.7713 12.072 12.6607 12.072H10.6704C10.5598 12.072 10.5045 12.072 10.4586 12.098C10.4128 12.1239 10.3843 12.1714 10.3274 12.2662L9.33825 13.9142C9.28133 14.009 9.25287 14.0564 9.20703 14.0823C9.16118 14.1083 9.10588 14.1083 8.99529 14.1083H7.00486C6.89426 14.1083 6.83896 14.1083 6.79312 14.0823C6.74727 14.0564 6.71881 14.009 6.6619 13.9142L5.67273 12.2662C5.61581 12.1714 5.58735 12.1239 5.54151 12.098C5.49566 12.072 5.44036 12.072 5.32977 12.072H3.33945C3.2288 12.072 3.17347 12.072 3.12761 12.0461C3.08176 12.0201 3.0533 11.9726 2.9964 11.8777L2.0152 10.2415C1.9551 10.1413 1.92505 10.0911 1.92505 10.0358C1.92505 9.9804 1.9551 9.93029 2.0152 9.83006L2.98951 8.20528C3.04963 8.10502 3.07969 8.0549 3.07969 7.99951C3.07968 7.94413 3.04961 7.89401 2.98946 7.79377L2.01529 6.17011C1.95514 6.06987 1.92507 6.01975 1.92507 5.96437C1.92506 5.90899 1.95512 5.85886 2.01524 5.7586L2.9964 4.1224C3.0533 4.0275 3.08176 3.98005 3.12761 3.95408C3.17347 3.92811 3.2288 3.92811 3.33945 3.92811H5.32977C5.44036 3.92811 5.49566 3.92811 5.54151 3.90216C5.58735 3.87621 5.61581 3.82879 5.67273 3.73397L6.6619 2.08599C6.71881 1.99116 6.74727 1.94375 6.79312 1.9178C6.83896 1.89185 6.89426 1.89185 7.00486 1.89185H8.99529C9.10588 1.89185 9.16118 1.89185 9.20703 1.9178C9.25287 1.94375 9.28133 1.99116 9.33825 2.08599L10.3274 3.73397C10.3843 3.82879 10.4128 3.87621 10.4586 3.90216C10.5045 3.92811 10.5598 3.92811 10.6704 3.92811H12.6607C12.7713 3.92811 12.8267 3.92811 12.8725 3.95408C12.9184 3.98005 12.9468 4.0275 13.0037 4.1224L13.9849 5.7586C14.045 5.85886 14.0751 5.90899 14.0751 5.96437C14.0751 6.01975 14.045 6.06987 13.9849 6.17011L13.0107 7.79377Z" />
+    </svg>
+  )
+}
+
+/** A small downward caret for the account menu trigger. */
+function CaretDown(): ReactElement {
+  return (
+    <svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true">
+      <path d="M2.2 3.6 5 6.4l2.8-2.8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
     </svg>
   )
 }
@@ -110,6 +132,10 @@ function QuotaControl({ region, model, t }: {
   const panelId = useId()
   const [busy, setBusy] = useState(false)
   const [notice, setNotice] = useState<string | undefined>(undefined)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const menuTrigger = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
 
   /** One control write; the quota read below repaints the result. */
   const control = async (body: unknown): Promise<void> => {
@@ -167,6 +193,45 @@ function QuotaControl({ region, model, t }: {
   }, [region, model])
 
   useEffect(() => () => window.clearTimeout(dismissTimer.current), [])
+
+  useEffect(() => {
+    if (!menuOpen) return
+    const popup = menuRef.current
+    const anchor = menuTrigger.current
+    if (popup === null || anchor === null) return
+    const place = () => {
+      const rect = anchor.getBoundingClientRect()
+      const box = popup.getBoundingClientRect()
+      const left = Math.min(Math.max(12, rect.left), window.innerWidth - box.width - 12)
+      const below = rect.bottom + 6
+      const above = rect.top - box.height - 6
+      popup.style.left = `${left}px`
+      popup.style.top = `${below + box.height > window.innerHeight - 12 && above >= 12 ? above : below}px`
+    }
+    place()
+    if (typeof popup.showPopover === 'function') {
+      popup.setAttribute('popover', 'manual')
+      popup.showPopover()
+    }
+    const outside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !anchor.contains(event.target) && !popup.contains(event.target)) setMenuOpen(false)
+    }
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setMenuOpen(false)
+      anchor.focus()
+    }
+    window.addEventListener('resize', place)
+    document.addEventListener('pointerdown', outside)
+    document.addEventListener('keydown', escape, true)
+    return () => {
+      if (popup.isConnected) popup.hidePopover?.()
+      window.removeEventListener('resize', place)
+      document.removeEventListener('pointerdown', outside)
+      document.removeEventListener('keydown', escape, true)
+    }
+  }, [menuOpen])
 
   useEffect(() => {
     // Switching the model invalidates whatever the panel was showing.
@@ -297,24 +362,21 @@ function QuotaControl({ region, model, t }: {
             )}
             <div className="dsh-workbuddy-quota-actions">
               <span className="dsh-workbuddy-quota-switch">
-                <select
-                  className="dsh-workbuddy-quota-select"
-                  aria-label={t('quotaSwitchAccount')}
-                  value={quota?.accountId ?? ''}
+                <button
+                  ref={menuTrigger}
+                  type="button"
+                  className="dsh-workbuddy-quota-trigger"
+                  aria-haspopup="menu"
+                  aria-expanded={menuOpen}
+                  aria-controls={menuOpen ? menuId : undefined}
                   disabled={busy || (quota?.accounts?.length ?? 0) < 2}
-                  onChange={event => {
-                    const accountId = event.currentTarget.value
-                    if (accountId !== '' && accountId !== quota?.accountId) {
-                      void control({ action: 'selectAccount', region, accountId })
-                    }
-                  }}
+                  onClick={() => { setMenuOpen(value => !value) }}
                 >
-                  {(quota?.accounts ?? []).map(account => (
-                    <option key={account.id} value={account.id}>
-                      {account.label}{account.selected ? ` · ${t('quotaCurrent')}` : ''}
-                    </option>
-                  ))}
-                </select>
+                  <span className="dsh-workbuddy-quota-trigger-label">
+                    {quota?.accounts?.find(account => account.id === quota.accountId)?.label ?? t('quotaSwitchAccount')}
+                  </span>
+                  <span className="dsh-workbuddy-quota-chevron"><CaretDown /></span>
+                </button>
                 <button
                   type="button"
                   className="dsh-workbuddy-quota-icon"
@@ -347,16 +409,42 @@ function QuotaControl({ region, model, t }: {
                 </button>
               </span>
             </div>
+            {menuOpen
+              ? (
+                <div ref={menuRef} id={menuId} role="menu" tabIndex={-1} aria-label={t('quotaSwitchAccount')} className="dsh-workbuddy-quota-menu">
+                  <div className="dsh-workbuddy-quota-menu-head">{t('quotaSwitchAccount')}</div>
+                  {(quota?.accounts ?? []).map(account => (
+                    <button
+                      key={account.id}
+                      type="button"
+                      role="menuitem"
+                      className="dsh-workbuddy-quota-account"
+                      aria-current={account.selected ? true : undefined}
+                      disabled={busy || account.selected}
+                      onClick={() => {
+                        setMenuOpen(false)
+                        if (!account.selected) void control({ action: 'selectAccount', region, accountId: account.id })
+                      }}
+                    >
+                      <span className="dsh-workbuddy-quota-account-name">{account.label}</span>
+                      {account.selected ? <span className="dsh-workbuddy-quota-account-meta">{t('quotaCurrent')}</span> : null}
+                    </button>
+                  ))}
+                </div>
+              )
+              : null}
             {(quota?.accounts?.length ?? 0) < 2 ? <p className="dsh-workbuddy-quota-hint">{t('quotaNoOtherAccount')}</p> : null}
-            <label className="dsh-workbuddy-quota-toggle">
-              <input
-                type="checkbox"
-                checked={quota?.autoSwitchOnLimit === true}
-                disabled={busy || quota?.controlKey === undefined}
-                onChange={event => { void control({ action: 'setAutoSwitchOnLimit', enabled: event.currentTarget.checked }) }}
-              />
+            <div className="dsh-workbuddy-quota-toggle">
+              <span className="dsh-workbuddy-quota-pre">
+                <Switch
+                  checked={quota?.autoSwitchOnLimit === true}
+                  label={t('quotaAutoSwitch')}
+                  disabled={busy || quota?.controlKey === undefined}
+                  onChange={enabled => { void control({ action: 'setAutoSwitchOnLimit', enabled }) }}
+                />
+              </span>
               <span>{t('quotaAutoSwitch')}</span>
-            </label>
+            </div>
             <p className="dsh-workbuddy-quota-hint">{t('quotaAutoSwitchHint')}</p>
             {quota?.lastAutoSwitch === undefined ? null : (
               <p className="dsh-workbuddy-quota-note">

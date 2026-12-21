@@ -96,7 +96,7 @@ export interface WorkBuddyComposerQuota {
   /** Key for the switch and toggle writes this popover offers. */
   controlKey?: string
   autoSwitchOnLimit?: boolean
-  lastAutoSwitch?: { model: string; from: string; to: string; at: number }
+  lastAutoSwitch?: { model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind }
 }
 
 /** One account's recorded limits, for the read-only per-account view. */
@@ -245,7 +245,7 @@ export type WorkBuddyWebStatus =
     /** Whether a daily model limit may hand the next request to a whitelisted account. */
     autoSwitchOnLimit?: boolean
     /** The most recent automatic hand-over, so the card can explain the selection. */
-    lastAutoSwitch?: { region: 'cn' | 'global'; model: string; from: string; to: string; at: number }
+    lastAutoSwitch?: { region: 'cn' | 'global'; model: string; from: string; to: string; at: number; kind: WorkBuddyLimitKind }
   }
   | { status: 'error'; message: string }
 
