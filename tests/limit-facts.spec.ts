@@ -75,5 +75,5 @@ it('falls back to the Retry-After header when the body names no code', async () 
   expect(result.ok).toBe(false)
   if (result.ok) return
   expect(result.retryAt).toBe(1_800_000_030_000)
-  expect(result.limit).toBeUndefined()
+  expect(result.limit).toEqual({ kind: 'unknown' })
 })

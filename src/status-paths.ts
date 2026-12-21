@@ -153,6 +153,10 @@ export interface WorkBuddyWebAccount {
   expiresAt?: number
   selected: boolean
   checkinEnabled?: boolean
+  /** Marked as an automatic fallback when this account hits a daily model limit. */
+  backup?: boolean
+  /** Models the upstream refused for this account, newest observation first. */
+  limits?: readonly (WorkBuddyLimitObservation & { model: string })[]
   /** Today's check-in state for this account; absent when it was never read. */
   checkin?: { todayCheckedIn?: boolean; todayCredit?: number; streakDays?: number }
   /** Growth-plan ("小猫成长计划") state; absent when it was never read. */
@@ -232,6 +236,8 @@ export type WorkBuddyWebStatus =
     regions?: readonly WorkBuddyWebRegion[]
     refreshPolicy?: { activeMinutes: number; inactiveMinutes: number }
     autoCheckin?: boolean
+    /** Whether a daily model limit may hand the next request to a whitelisted account. */
+    autoSwitchOnLimit?: boolean
   }
   | { status: 'error'; message: string }
 
@@ -262,3 +268,5 @@ export type WorkBuddyControlAction =
    * accepted shapes.
    */
   | { action: 'importAccounts'; region: 'cn' | 'global'; document: string }
+  | { action: 'setAccountBackup'; region: 'cn' | 'global'; accountId: string; backup: boolean }
+  | { action: 'setAutoSwitchOnLimit'; enabled: boolean }

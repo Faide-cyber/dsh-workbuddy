@@ -208,6 +208,12 @@ export interface Config {
    * card on loopback only. Never put LAN names into the loopback set.
    */
   allowedHosts?: string[]
+  /**
+   * Whether a daily model limit on the selected account may hand the next
+   * request to a whitelisted account. Off by default: the switch changes which
+   * account a user's later requests go to, so it must be opted into.
+   */
+  autoSwitchOnLimit?: boolean
 }
 
 export const Config: z<Config> = z.object({
@@ -231,6 +237,8 @@ export const Config: z<Config> = z.object({
     .description('Domestic models the model picker should not list (already-selected models keep working)'),
   allowedHosts: z.array(z.string()).default([])
     .description('Extra Host names for the plugin card when DSH Web is opened over LAN (empty = loopback only)'),
+  autoSwitchOnLimit: z.boolean().default(false)
+    .description('Switch to a whitelisted account when the selected one hits a daily model limit (off by default)'),
 })
 
 /**
@@ -282,8 +290,30 @@ export function apply(ctx: Context, config: Config): void {
   }
   /** This process's share of the refresh jitter; drawn once so every region agrees. */
   const catalogJitterMs = drawCatalogJitter()
-  const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: store.observeLimit.bind(store) })
-  const cnShim = createWorkBuddyShim({ store: cnStore, client, catalog: cnCatalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: cnStore.observeLimit.bind(cnStore) })
+  /**
+   * Record a refusal against the account that was on the wire, then — only for
+   * a daily model limit, only when the user opted in — hand the *next* request
+   * to a whitelisted account. A switch never touches a request already in
+   * flight: the shim resolves one credential per request.
+   */
+  const observeLimit = (region: 'cn' | 'global') => (credential: Parameters<typeof client.fetchCredits>[0], model: string, limit: { kind: string; observedAt: number; resetAt?: number; code?: number }): void => {
+    const target = region === 'cn' ? cnStore : store
+    target.observeLimit(credential, model, limit as Parameters<typeof target.observeLimit>[2])
+    if (limit.kind !== 'daily_model' || current().autoSwitchOnLimit !== true) return
+    void (async () => {
+      const from = target.selectedId()
+      if (from === undefined) return
+      const to = await target.findBackupFor(model, Date.now())
+      // Nothing to hand over to: keep the current account rather than rotate
+      // through accounts that are themselves out.
+      if (to === undefined) return
+      await target.select(to)
+      autoSwitch.last = { region, model, from, to, at: Date.now() }
+      ctx.logger.info(`dsh-workbuddy: switched ${region} account after ${model} hit its daily limit`)
+    })().catch(error => { ctx.logger.warn('dsh-workbuddy: automatic account switch failed', error) })
+  }
+  const shim = createWorkBuddyShim({ store, client, catalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: observeLimit('global') })
+  const cnShim = createWorkBuddyShim({ store: cnStore, client, catalog: cnCatalog, logger: ctx.logger, onModelUnavailable: () => refreshModels(), onLimitObserved: observeLimit('cn') })
   /**
    * Apply a card-driven config edit: in memory first, so the switch moves, then
    * to the file. A write failure propagates — the card renders it, and a silent
@@ -405,6 +435,13 @@ export function apply(ctx: Context, config: Config): void {
   const autoCheckinDone = new Map<string, string>()
   /** Last check-in failure per account, surfaced on the card and announced once. */
   const checkinErrors = new Map<string, CheckinFailure>()
+  /**
+   * The most recent automatic hand-over, so the card can explain a selection
+   * the user did not make. Recorded, never pushed into a session.
+   */
+  const autoSwitch = {
+    last: undefined as { region: 'cn' | 'global'; model: string; from: string; to: string; at: number } | undefined,
+  }
   const today = (): string => new Date().toLocaleDateString('en-CA')
 
   const delay = async (ms: number): Promise<void> => {
@@ -746,6 +783,7 @@ export function apply(ctx: Context, config: Config): void {
       },
       refreshPolicy,
       autoCheckin,
+      autoSwitchOnLimit: () => current().autoSwitchOnLimit === true,
       catalogRefresh: reason => refreshCatalogNow(reason),
       probe: () => probeSection(),
       controlKey,
@@ -847,6 +885,12 @@ export function apply(ctx: Context, config: Config): void {
       setAccountNote: async (region, accountId, note) => {
          return await storeFor(region).setNote(accountId, note)
        },
+      setAccountBackup: async (region, accountId, backup) => {
+        await storeFor(region).setBackup(accountId, backup)
+      },
+      setAutoSwitchOnLimit: async enabled => {
+        await persistConfigPatch({ autoSwitchOnLimit: enabled })
+      },
        setCheckinEnabled: async (accountId, enabled) => {
         if (!(await cnStore.checkinSupported(accountId))) {
           await cnStore.setCheckinEnabled(accountId, false)
@@ -892,8 +936,9 @@ export function apply(ctx: Context, config: Config): void {
            rm(workBuddyCatalogPath('global'), { force: true }),
            rm(workBuddyCatalogPath('cn'), { force: true }),
          ])
-         for (const key of Object.keys(saved)) delete (saved as Record<string, unknown>)[key]
-         catalog.setDisabled([])
+          for (const key of Object.keys(saved)) delete (saved as Record<string, unknown>)[key]
+          autoSwitch.last = undefined
+          catalog.setDisabled([])
          cnCatalog.setDisabled([])
          catalog.setScope('free')
          cnCatalog.setScope('free')

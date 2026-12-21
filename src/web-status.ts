@@ -38,6 +38,10 @@ export interface WorkBuddyStatusRouteOptions {
   regions?: Partial<Record<WorkBuddyRegion, WorkBuddyStatusRegionOptions>>
   refreshPolicy?: () => { activeMinutes: number; inactiveMinutes: number }
   autoCheckin?: () => boolean
+  /** Whether a daily model limit may hand the next request to a whitelisted account. */
+  autoSwitchOnLimit?: () => boolean
+  /** The most recent automatic hand-over, so the card can explain the selection. */
+  lastAutoSwitch?: () => { region: 'cn' | 'global'; model: string; from: string; to: string; at: number } | undefined
   /**
    * Re-read both regions' model catalogs. Called before the forced credit read
    * when the card's 刷新 button asks: a manual refresh that left the model list on
@@ -152,12 +156,13 @@ async function buildRegionStatus(
     Math.max(1, inactiveMinutes) * 60_000,
     { force: forceCredits },
   )
-  const accounts: WorkBuddyWebAccount[] = accountRows.map(account => {
+  const accounts: WorkBuddyWebAccount[] = await Promise.all(accountRows.map(async account => {
     const snapshot = snapshots.get(account.id)
     const checkin = checkinStates?.get(account.id)
     const growth = growthStates?.get(account.id)
     const tasks = taskStates?.get(account.id)
     const checkinError = checkinErrors?.get(account.id)
+    const limits = await options.store.limitsFor(account.id)
     return {
       id: account.id,
       ...account.nickname === undefined ? {} : { nickname: account.nickname },
@@ -168,6 +173,8 @@ async function buildRegionStatus(
       expiresAt: account.expiresAtMs,
       selected: account.selected,
       checkinEnabled: account.checkinEnabled,
+      backup: account.backup,
+      ...limits.length === 0 ? {} : { limits },
       ...checkin === undefined ? {} : { checkin },
       ...growth === undefined ? {} : { growth },
       ...tasks === undefined ? {} : { tasks },
@@ -175,7 +182,7 @@ async function buildRegionStatus(
       ...snapshot?.credits === undefined ? {} : { credits: snapshot.credits },
       ...snapshot?.error === undefined ? {} : { creditsError: safeMessage(snapshot.error) },
     }
-  })
+  }))
   const selectedAccountId = options.store.selectedId()
   const selectedAccount = accounts.find(account => account.id === selectedAccountId)
   const checkinSupported = options.region === 'cn' && selectedAccount?.edition !== 'education'
@@ -252,6 +259,8 @@ export async function workBuddyAiWebStatus(
     ...regionStatuses.length === 0 ? {} : { regions: regionStatuses },
     refreshPolicy: policy,
     autoCheckin: deps.autoCheckin?.() ?? false,
+    ...deps.autoSwitchOnLimit === undefined ? {} : { autoSwitchOnLimit: deps.autoSwitchOnLimit() },
+    ...deps.lastAutoSwitch?.() === undefined ? {} : { lastAutoSwitch: deps.lastAutoSwitch!() },
     // Probe state rides the signed-in document so the card can render the
     // consent switch and results without a second request. The control key
     // travels with it: this response already passed the loopback guard, and the

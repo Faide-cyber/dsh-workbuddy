@@ -29,6 +29,7 @@ import { withFileLock, writeFileAtomic } from '@deepseek-ai/dsh-atomic-write'
 import { resolveDshHome } from '@deepseek-ai/dsh-home-paths'
 import type { WorkBuddyCredits, WorkBuddyRefreshOutcome, WorkBuddyRegion } from './upstream.ts'
 import { SESSION_EXPIRED_MESSAGE } from './display.ts'
+import { forgetLimits, readLimitFile, recordLimit, removeLimitFile, writeLimitFile } from './limit-store.ts'
 import type { WorkBuddyAccountEdition, WorkBuddyComposerQuota, WorkBuddyLimitObservation } from './status-paths.ts'
 
 export type { WorkBuddyAccountEdition } from './status-paths.ts'
@@ -68,6 +69,8 @@ export interface WorkBuddyStoreOptions {
   ownPath?: string
   /** Region used by the account-aware store; the legacy store defaults global. */
   region?: WorkBuddyRegion
+  /** Explicit limit-file path, defaulting to `<ownPath>.limits.json`. */
+  limitsPath?: string
   /** Performs the upstream token refresh. */
   refresh: (credential: WorkBuddyCredential) => Promise<WorkBuddyRefreshOutcome>
   /** Refresh this long before actual expiry; default five minutes. */
@@ -80,6 +83,8 @@ export const WORKBUDDY_AUTH_FILENAME = '.workbuddy-ai-auth.json'
 export const WORKBUDDY_CN_AUTH_FILENAME = '.workbuddy-cn-auth.json'
 /** Sidecar holding additional account identities; the legacy primary stays compatible. */
 export const WORKBUDDY_ACCOUNTS_SUFFIX = '.accounts.json'
+/** Sidecar holding per-model limit observations for this region's accounts. */
+export const WORKBUDDY_LIMITS_SUFFIX = '.limits.json'
 
 /** Env variable that overrides the desktop auth-file location. */
 export const WORKBUDDY_AUTH_FILE_ENV = 'WORKBUDDY_AUTH_FILE'
@@ -701,6 +706,8 @@ export interface WorkBuddyAccountSummary {
   expiresAtMs: number
   selected: boolean
   checkinEnabled: boolean
+  /** Marked as an automatic fallback for this region's daily model limits. */
+  backup: boolean
 }
 
 export interface WorkBuddyCreditSnapshot {
@@ -714,6 +721,8 @@ interface AccountRecord {
   credential: WorkBuddyCredential
   note?: string
   checkinEnabled: boolean
+  /** Eligible to take over automatically when the selected account is out. */
+  backup: boolean
 }
 
 interface AccountsDocument {
@@ -783,6 +792,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   private creditSnapshots = new Map<string, WorkBuddyCreditSnapshot>()
   private creditInflight = new Map<string, Promise<void>>()
   private modelLimits = new Map<string, Map<string, WorkBuddyLimitObservation>>()
+  /** Lazily loaded from disk on first use, then kept in memory and written back. */
+  private limitsLoaded = false
+  private limitsPathOverride: string | undefined
   /**
    * Accounts whose Keycloak session the upstream revoked.
    *
@@ -801,6 +813,9 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     this.accountOwnPath = options.ownPath ?? workBuddyRegionOwnAuthPath(this.region)
     this.accountsPath = `${this.accountOwnPath}${WORKBUDDY_ACCOUNTS_SUFFIX}`
     this.desktopPathOverride = options.desktopPath
+    // Beside the account file it describes, so a store pointed at a scratch
+    // directory can never write into the real profile.
+    this.limitsPathOverride = options.limitsPath ?? `${this.accountOwnPath}${WORKBUDDY_LIMITS_SUFFIX}`
   }
 
   accountRegion(): WorkBuddyRegion { return this.region }
@@ -835,7 +850,6 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   }
 
   private async readAccounts(): Promise<AccountRecord[]> {
-    if (this.records !== undefined) return this.records
     const records = new Map<string, AccountRecord>()
     try {
       const parsed: unknown = JSON.parse(await readFile(this.accountsPath, 'utf8'))
@@ -851,12 +865,16 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
             const id = typeof wrapped['id'] === 'string' && wrapped['id'] !== ''
               ? wrapped['id'] : accountIdFor(this.region, credential)
             const note = normalizeAccountNote(wrapped['note'])
+             const kept = this.records?.find(record => record.id === id)
              records.set(id, {
-               id,
-               credential,
-               ...note === undefined ? {} : { note },
-               checkinEnabled: wrapped['checkinEnabled'] === true,
-             })
+                id,
+                credential,
+                ...note === undefined ? {} : { note },
+                checkinEnabled: wrapped['checkinEnabled'] === true,
+                // The whitelist flag is memory-only state the user may have just
+                // toggled; the file never carries it, so keep the live value.
+                backup: kept?.backup ?? false,
+              })
           }
           if (typeof doc['selectedAccountId'] === 'string') this.selectedAccountId = doc['selectedAccountId']
         }
@@ -869,7 +887,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
       const id = accountIdFor(this.region, primary)
       const existing = records.get(id)
       records.set(id, existing === undefined
-        ? { id, credential: primary, checkinEnabled: false }
+        ? { id, credential: primary, checkinEnabled: false, backup: false }
         : { ...existing, credential: mergeAccountEdition(existing.credential, primary) })
       if (this.selectedAccountId === undefined) this.selectedAccountId = id
     }
@@ -878,7 +896,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
       const id = accountIdFor(this.region, desktop)
       const existing = records.get(id)
       records.set(id, existing === undefined
-        ? { id, credential: desktop, checkinEnabled: false }
+        ? { id, credential: desktop, checkinEnabled: false, backup: false }
         : { ...existing, credential: mergeAccountEdition(existing.credential, desktop) })
       if (this.selectedAccountId === undefined) this.selectedAccountId = id
     }
@@ -987,7 +1005,38 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
       expiresAtMs: record.credential.expiresAtMs,
       selected: record.id === this.selectedAccountId,
       checkinEnabled: record.checkinEnabled,
+      backup: record.backup,
     }))
+  }
+
+  /** Mark one account as an automatic fallback; memory-only, like the whitelist it is. */
+  async setBackup(accountId: string, backup: boolean): Promise<void> {
+    const records = await this.readAccounts()
+    const record = records.find(item => item.id === accountId)
+    if (record === undefined) throw new Error('workbuddy-ai: account not found')
+    record.backup = backup
+  }
+
+  /** Whitelisted accounts, in storage order, excluding the selected one. */
+  async backupCandidates(): Promise<readonly string[]> {
+    const records = await this.readAccounts()
+    return records.filter(record => record.backup && record.id !== this.selectedAccountId).map(record => record.id)
+  }
+
+  /**
+   * The first whitelisted account that is not currently out of `model`.
+   *
+   * An account counts as available only when it has no record for the model, or
+   * when the record names a reset that has already passed. A record without a
+   * reset time is treated as still limited: switching onto an account that is
+   * itself exhausted only turns one failure into another.
+   */
+  async findBackupFor(model: string, now: number): Promise<string | undefined> {
+    await this.ensureLimits()
+    for (const accountId of await this.backupCandidates()) {
+      if (!(await this.isLimited(accountId, model, now))) return accountId
+    }
+    return undefined
   }
 
   /** Fill missing editions from the upstream's official account profile once. */
@@ -1122,18 +1171,35 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
   }
 
   observeLimit(credential: WorkBuddyCredential, model: string, limit: WorkBuddyLimitObservation): void {
+    // Matching on the token is deliberate: the credential that was actually on
+    // the wire owns the refusal, and a switch mid-flight must not misattribute
+    // it. A rotated token simply misses, which loses one observation.
     const account = this.records?.find(record => record.credential.accessToken === credential.accessToken)
     if (account === undefined) return
-    const limits = this.modelLimits.get(account.id) ?? new Map<string, WorkBuddyLimitObservation>()
-    limits.delete(model)
-    // ponytail: keep only the latest 64 models per account; no persisted history.
-    if (limits.size >= 64) limits.delete(limits.keys().next().value!)
-    limits.set(model, limit)
-    this.modelLimits.set(account.id, limits)
+    recordLimit(this.modelLimits, account.id, model, limit)
+    void this.persistLimits()
+  }
+
+  /** Load the recorded limits once; a missing file simply yields none. */
+  private async ensureLimits(): Promise<void> {
+    if (this.limitsLoaded) return
+    this.limitsLoaded = true
+    for (const [accountId, models] of await readLimitFile(this.limitPath())) this.modelLimits.set(accountId, models)
+  }
+
+  private limitPath(): string { return this.limitsPathOverride ?? `${this.accountOwnPath}${WORKBUDDY_LIMITS_SUFFIX}` }
+
+  private async persistLimits(): Promise<void> {
+    try {
+      await writeLimitFile(this.limitPath(), this.modelLimits)
+    } catch {
+      // A limit is a convenience, never a reason to fail a chat request.
+    }
   }
 
   async composerQuota(model: string): Promise<WorkBuddyComposerQuota> {
     await this.readAccounts()
+    await this.ensureLimits()
     const accountId = this.selectedId()
     if (accountId === undefined) return {}
     const snapshot = this.creditSnapshot(accountId)
@@ -1146,11 +1212,38 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     }
   }
 
+  /** Every recorded limit for one account, newest model first; never throws. */
+  async limitsFor(accountId: string): Promise<readonly (WorkBuddyLimitObservation & { model: string })[]> {
+    await this.ensureLimits()
+    return [...(this.modelLimits.get(accountId) ?? [])]
+      .reverse()
+      .map(([model, observation]) => ({ model, ...observation }))
+  }
+
+  /** Whether this account is still out of `model`, per the recorded observation. */
+  async isLimited(accountId: string, model: string, now: number): Promise<boolean> {
+    await this.ensureLimits()
+    const limit = this.modelLimits.get(accountId)?.get(model)
+    return limit !== undefined && (limit.resetAt === undefined || limit.resetAt > now)
+  }
+
   private invalidateAccountCredits(accountId: string): void {
-    this.modelLimits.delete(accountId)
+    void this.dropLimits(accountId)
     this.creditInflight.delete(accountId)
     this.creditSnapshots.delete(accountId)
     this.clearSessionDead(accountId)
+  }
+
+  /**
+   * Drop one account's limits and write the rest back.
+   *
+   * The file must be read first: writing a not-yet-loaded map would replace
+   * every other account's recorded limits with an empty document.
+   */
+  private async dropLimits(accountId: string): Promise<void> {
+    await this.ensureLimits()
+    forgetLimits(this.modelLimits, accountId)
+    await this.persistLimits()
   }
 
   /** The reason this account's session was revoked, or undefined while it lives. */
@@ -1184,12 +1277,16 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     const records = await this.readAccounts()
     const id = accountId ?? accountIdFor(this.region, next)
     const existing = records.find(record => record.id === id)
-    if (existing === undefined) records.push({ id, credential: next, checkinEnabled: false })
+    if (existing === undefined) records.push({ id, credential: next, checkinEnabled: false, backup: false })
     else existing.credential = next.edition === undefined ? mergeAccountEdition(next, existing.credential) : next
     this.selectedAccountId = id
     await this.persist()
-    // Signing in again is the fix for a revoked session, so the marker goes.
-    this.invalidateAccountCredits(id)
+    // Signing in again is the fix for a revoked session, so the marker and the
+    // stale balance go. A recorded limit does not: a daily model limit outlives
+    // the session, and dropping it would report a spent model as available.
+    this.creditInflight.delete(id)
+    this.creditSnapshots.delete(id)
+    this.clearSessionDead(id)
     return existing?.credential ?? next
   }
 
@@ -1213,7 +1310,7 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
       const id = accountIdFor(this.region, next)
       const existing = records.find(record => record.id === id)
       if (existing === undefined) {
-        records.push({ id, credential: next, checkinEnabled: false })
+        records.push({ id, credential: next, checkinEnabled: false, backup: false })
         added.push(id)
         continue
       }
@@ -1232,7 +1329,13 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     if (added.length === 0 && updated.length === 0) return { added, updated }
     if (this.selectedAccountId === undefined) this.selectedAccountId = added[0] ?? updated[0]
     await this.persist()
-    for (const id of [...added, ...updated]) this.invalidateAccountCredits(id)
+    // A re-import refreshes the session, not the day's limits: the recorded
+    // refusals stay until they expire, or the account is removed.
+    for (const id of [...added, ...updated]) {
+      this.creditInflight.delete(id)
+      this.creditSnapshots.delete(id)
+      this.clearSessionDead(id)
+    }
     return { added, updated }
   }
 
@@ -1271,11 +1374,15 @@ export class WorkBuddyAccountStore implements WorkBuddyCredentialStoreLike {
     this.records = []
     this.selectedAccountId = undefined
     this.modelLimits.clear()
+    this.limitsLoaded = true
     this.creditInflight.clear()
     this.creditSnapshots.clear()
     this.clearSessionDead()
     await rm(this.accountOwnPath, { force: true })
     await rm(this.accountsPath, { force: true })
     await rm(`${this.accountOwnPath}.lock`, { force: true })
+    // Signing out must not leave the next start reading limits for accounts
+    // that no longer exist.
+    await removeLimitFile(this.limitPath())
   }
 }

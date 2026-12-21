@@ -162,7 +162,8 @@ export interface WorkBuddyLimitFacts {
 }
 
 const RESET_AT_PATTERN = /(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC([+-]\d{1,2})/u
-const CYCLE_END_PATTERN = /(\d{4}-\d{2}-\d{2})/u
+/** `周期 2026-11-01 至 2026-11-30`: the reset is the *second* date. */
+const CYCLE_END_PATTERN = /\d{4}-\d{2}-\d{2} 至 (\d{4}-\d{2}-\d{2})/u
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -936,7 +937,11 @@ export class WorkBuddyUpstreamClient {
     // refusal past the message limit, and a truncated document parses to nothing.
     const whole = await response.text()
     const text = whole.slice(0, ERROR_BODY_LIMIT)
+    // A refusal that carries no recognisable business code still is a refusal
+    // the user needs to see: it is recorded as `unknown`, which never triggers
+    // an automatic account switch.
     const limit = readLimitFacts(whole)
+      ?? (response.status === 429 || response.status === 402 ? { kind: 'unknown' as const } : undefined)
     const kind = isSessionRevoked(response.status, response.headers.get('www-authenticate'), text)
       ? 'session_dead' as const
       : limit?.kind === 'credits_exhausted' || limit?.kind === 'cycle_quota'

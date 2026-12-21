@@ -75,6 +75,7 @@ const SAVED_FIELDS: { [K in keyof Config]-?: (value: unknown) => Config[K] | und
   disabledModels: value => strings(value),
   cnDisabledModels: value => strings(value),
   allowedHosts: value => strings(value),
+  autoSwitchOnLimit: value => typeof value === 'boolean' ? value : undefined,
 }
 
 function scope(value: unknown): WorkBuddyModelScope | undefined {

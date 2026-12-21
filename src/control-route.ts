@@ -73,6 +73,8 @@ export interface WorkBuddyControlRouteOptions {
    */
   setModelsEnabled?: (models: readonly string[], enabled: boolean, region?: 'cn' | 'global') => Promise<void>
   factoryReset?: () => Promise<void>
+  setAccountBackup?: (region: 'cn' | 'global', accountId: string, backup: boolean) => Promise<void>
+  setAutoSwitchOnLimit?: (enabled: boolean) => Promise<void>
   checkUpdate?: () => Promise<{ state: string; version?: string; reason?: string }>
   update?: () => Promise<{ state: string; version?: string; reason?: string }>
   /**
@@ -234,6 +236,17 @@ export function parseAction(text: string): WorkBuddyControlAction | undefined {
     if ((region !== 'cn' && region !== 'global') || typeof document !== 'string' || document.trim() === '') return undefined
     return { action, region, document }
   }
+  if (action === 'setAccountBackup') {
+    const region = wrapped['region']
+    const accountId = wrapped['accountId']
+    const backup = wrapped['backup']
+    if ((region !== 'cn' && region !== 'global') || typeof accountId !== 'string' || accountId.trim() === ''
+      || typeof backup !== 'boolean') return undefined
+    return { action, region, accountId: accountId.trim(), backup }
+  }
+  if (action === 'setAutoSwitchOnLimit' && typeof wrapped['enabled'] === 'boolean') {
+    return { action, enabled: wrapped['enabled'] }
+  }
   return undefined
 }
 
@@ -378,6 +391,16 @@ export function workBuddyAiControlHandler(
           json(res, 200, { state: 'ok', imported })
           return
         }
+        case 'setAccountBackup':
+          if (deps.setAccountBackup === undefined) throw new Error('account whitelist is unavailable')
+          await deps.setAccountBackup(action.region, action.accountId, action.backup)
+          json(res, 200, { state: 'ok' })
+          return
+        case 'setAutoSwitchOnLimit':
+          if (deps.setAutoSwitchOnLimit === undefined) throw new Error('automatic switching is unavailable')
+          await deps.setAutoSwitchOnLimit(action.enabled)
+          json(res, 200, { state: 'ok' })
+          return
       }
     } catch (error: unknown) {
       json(res, 500, { error: safeControlError(error) })
