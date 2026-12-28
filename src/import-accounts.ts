@@ -9,6 +9,8 @@
  * 2. A bare array (or single object) of `{ uid, access_token, refresh_token,
  *    email }` rows, which is what a captured sign-in export looks like.
  * 3. A single row carrying either snake_case or camelCase token fields.
+ * 4. The desktop app's captured profile: `{ account: { uid, phoneNumber, type },
+ *    auth: { accessToken, refreshToken, expiresAt, refreshExpiresAt, domain } }`.
  *
  * Everything here is pure: no filesystem, no network, no store. The caller
  * decides what to persist, so a malformed document costs nothing.
@@ -68,23 +70,40 @@ interface RawRow {
   refreshExpiresAtMs?: number | undefined
 }
 
+/** A nested object field, or undefined when the value is not a plain object. */
+function objectField(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined
+}
+
 function rawRow(value: unknown): RawRow | undefined {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) return undefined
   const row = value as Record<string, unknown>
-  // The plugin's own stored shape nests the credential.
-  const nestedValue = row['credential']
-  const nested = typeof nestedValue === 'object' && nestedValue !== null && !Array.isArray(nestedValue)
-    ? nestedValue as Record<string, unknown>
-    : undefined
-  const merged: Record<string, unknown> = nested === undefined ? row : { ...nested, ...row }
+  // The plugin's own stored shape nests the credential under `credential`; a
+  // captured desktop profile splits the same facts across `account` (identity)
+  // and `auth` (tokens, expiry, domain). Both flatten into one field bag, the
+  // token holder nested deeper so it still wins on a name collision.
+  const credential = objectField(row['credential'])
+  const account = objectField(row['account'])
+  const auth = objectField(row['auth'])
+  const merged: Record<string, unknown> = {
+    ...(account === undefined ? {} : account),
+    ...row,
+    ...(credential === undefined ? {} : credential),
+    ...(auth === undefined ? {} : auth),
+  }
+  // `phoneNumber` and account `type` live only on the desktop profile.
+  const nickname = text(merged['nickname']) ?? text(merged['name']) ?? text(merged['email'])
+    ?? text(merged['preferred_username']) ?? text(merged['phone']) ?? text(merged['phoneNumber'])
+  const rawEdition = text(merged['edition']) ?? text(merged['accountType']) ?? text(merged['type'])
   return {
     accessToken: text(merged['accessToken']) ?? text(merged['access_token']) ?? text(merged['access']),
     refreshToken: text(merged['refreshToken']) ?? text(merged['refresh_token']) ?? text(merged['refresh']),
     uid: text(merged['uid']) ?? text(merged['userId']) ?? text(merged['sub']),
-    nickname: text(merged['nickname']) ?? text(merged['name']) ?? text(merged['email'])
-      ?? text(merged['preferred_username']) ?? text(merged['phone']),
-    edition: text(merged['edition']) ?? text(merged['accountType']) ?? text(merged['type']),
-    expiresAtMs: epochMs(merged['expiresAtMs']) ?? epochMs(merged['expiresAt']),
+    nickname,
+    edition: rawEdition,
+    expiresAtMs: epochMs(merged['expiresAtMs']) ?? epochMs(merged['expiresAt']) ?? epochMs(merged['accessTokenExpiresAt']),
     refreshExpiresAtMs: epochMs(merged['refreshExpiresAtMs']) ?? epochMs(merged['refreshExpiresAt']),
   }
 }
@@ -152,6 +171,9 @@ function rowsOf(document: unknown): unknown[] | undefined {
   // A single credential object (the legacy own-file shape) is one row.
   if ('credential' in wrapped) return [wrapped]
   if ('accessToken' in wrapped || 'access_token' in wrapped) return [wrapped]
+  // A captured desktop profile keeps identity under `account` and tokens under
+  // `auth`; the token holder is the marker that this is one importable profile.
+  if (objectField(wrapped['account']) !== undefined && objectField(wrapped['auth']) !== undefined) return [wrapped]
   return undefined
 }
 
