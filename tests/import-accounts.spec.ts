@@ -91,6 +91,32 @@ describe('readAccountsDocument', () => {
     expect(readAccountsDocument('not json', 'cn').rejected[0]?.reason).toBe('not valid JSON')
     expect(readAccountsDocument('{"hello":1}', 'cn').rejected[0]?.reason).toBe('no account rows found')
   })
+
+  it('reads a captured desktop profile with account and auth sections', () => {
+    const expSeconds = Math.floor(Date.now() / 1000) + 3_600
+    const document = JSON.stringify({
+      account: { uid: 'uid-desktop', nickname: '+8613000000001', type: 'personal', phoneNumber: '+8613000000001' },
+      auth: {
+        accessToken: jwt({ sub: 'uid-desktop', exp: expSeconds, preferred_username: '13000000001' }),
+        refreshToken: jwt({ sub: 'uid-desktop', exp: expSeconds + 86_400, typ: 'Offline' }),
+        domain: 'www.workbuddy.cn',
+        expiresAt: Date.now() + 3_600_000,
+        refreshExpiresAt: Date.now() + 86_400_000,
+      },
+    })
+    const result = readAccountsDocument(document, 'cn')
+    expect(result.rejected).toEqual([])
+    expect(result.accounts).toHaveLength(1)
+    const credential = result.accounts[0]!.credential
+    expect(credential.uid).toBe('uid-desktop')
+    expect(credential.nickname).toBe('+8613000000001')
+    expect(credential.edition).toBe('personal')
+    expect(credential.domain).toBe('www.codebuddy.cn')
+    expect(credential.expiresAtMs).toBeGreaterThan(Date.now())
+    expect(credential.refreshExpiresAtMs).toBeGreaterThan(credential.expiresAtMs)
+    expect(credential.accessToken).toContain('.')
+    expect(credential.refreshToken).toContain('.')
+  })
 })
 
 describe('WorkBuddyAccountStore.importCredentials', () => {
